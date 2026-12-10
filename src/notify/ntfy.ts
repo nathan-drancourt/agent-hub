@@ -1,0 +1,69 @@
+import type { AgentSheet } from '../agents/sheet.js';
+import type { Bus } from '../bus.js';
+import type { Run } from '../runs/repo.js';
+import type { RunState } from '../runs/state.js';
+
+export type Post = (url: string, body: string, headers: Record<string, string>) => Promise<void>;
+
+const LONGUEUR_MAX = 200;
+
+const tronquer = (texte: string | null): string => Array.from(texte ?? '').slice(0, LONGUEUR_MAX).join('');
+
+const deuxChiffres = (n: number): string => String(n).padStart(2, '0');
+
+function heureLocale(epochMs: number | null): string {
+  if (epochMs === null) return '--:--';
+  const d = new Date(epochMs);
+  return `${deuxChiffres(d.getHours())}:${deuxChiffres(d.getMinutes())}`;
+}
+
+const MESSAGES: Partial<Record<RunState, (nom: string, run: Run) => { titre: string; corps: string }>> = {
+  waiting_user: (nom, run) => ({ titre: `${nom} a une question`, corps: tronquer(run.outcomeText) }),
+  delivered: (nom, run) => ({ titre: `${nom} : livrable prêt`, corps: tronquer(run.outcomeText) }),
+  error: (nom, run) => ({ titre: `${nom} : erreur`, corps: run.error ?? '' }),
+  quota_paused: (nom, run) => ({
+    titre: `${nom} en pause`,
+    corps: `Limite d'abonnement atteinte, reprise vers ${heureLocale(run.resumeAt)}`,
+  }),
+};
+
+/** Encode une valeur d'en-tête non ASCII en RFC 2047 (=?UTF-8?B?...?=), accepté par ntfy. */
+export function encodeHeader(valeur: string): string {
+  return /^[\x20-\x7e]*$/.test(valeur) ? valeur : `=?UTF-8?B?${Buffer.from(valeur, 'utf8').toString('base64')}?=`;
+}
+
+const postParDefaut: Post = async (url, body, headers) => {
+  const encodes = Object.fromEntries(Object.entries(headers).map(([cle, valeur]) => [cle, encodeHeader(valeur)]));
+  const reponse = await fetch(url, { method: 'POST', body, headers: encodes });
+  if (!reponse.ok) throw new Error(`réponse HTTP ${reponse.status}`);
+};
+
+const journaliser = (err: unknown): void => {
+  console.error('ntfy :', err instanceof Error ? err.message : String(err));
+};
+
+/** Envoie une notification ntfy à l'entrée d'un run dans waiting_user, delivered, error ou quota_paused. */
+export function attachNotifier(
+  bus: Bus,
+  sheets: Map<string, AgentSheet>,
+  ntfyUrl: string | null,
+  post: Post = postParDefaut,
+): void {
+  if (ntfyUrl === null) return;
+  // Dernier état vu par run : on ne notifie qu'à l'entrée dans un état, pas à chaque émission du même état.
+  const dernierEtat = new Map<string, RunState>();
+
+  bus.on('run', (run: Run) => {
+    try {
+      const precedent = dernierEtat.get(run.id);
+      dernierEtat.set(run.id, run.state);
+      const message = MESSAGES[run.state];
+      if (!message || precedent === run.state) return;
+      const nom = sheets.get(run.agentId)?.nom ?? run.agentId;
+      const { titre, corps } = message(nom, run);
+      post(ntfyUrl, corps, { Title: titre }).catch(journaliser);
+    } catch (err) {
+      journaliser(err);
+    }
+  });
+}
