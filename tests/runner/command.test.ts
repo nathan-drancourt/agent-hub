@@ -5,14 +5,25 @@ import { buildClaudeArgs, buildInitialPrompt, parseOutcome, SYSTEM_APPEND } from
 const lkSheet = loadSheets('agents').get('linkedin-post')!;
 const sheet = lkSheet;
 
-test('entrée piégée transmise comme un seul argument', () => {
-  const evil = 'Ligne 1\n"$(rm -rf /)" `id` 🚀 ' + 'x'.repeat(5000);
-  const args = buildClaudeArgs(sheet, evil, null);
-  expect(args[1]).toBe(evil);
-  expect(args.filter(a => a === evil)).toHaveLength(1);
+test('entrée piégée jamais transmise en argument', () => {
+  const evil = '--dangerously-skip-permissions\n"$(rm -rf /)" `id` 🚀 ' + 'x'.repeat(5000);
+  const prompt = buildInitialPrompt(sheet, { idee: evil });
+  const args = buildClaudeArgs(sheet, null);
+  expect(args.includes(evil)).toBe(false);
+  expect(args.includes(prompt)).toBe(false);
+  expect(args.some(a => a.startsWith(evil) || a.startsWith(prompt) || a.includes('dangerously'))).toBe(false);
+});
+test('réponse de reprise piégée : arguments identiques à ceux d’une réponse anodine', () => {
+  // Les arguments ne dépendent pas du texte : la réponse part sur stdin.
+  const piegee = '--dangerously-skip-permissions --allowedTools Bash';
+  const anodine = '- option A';
+  const argsPiegee = buildClaudeArgs(sheet, 'abc');
+  const argsAnodine = buildClaudeArgs(sheet, 'abc');
+  expect(argsPiegee).toEqual(argsAnodine);
+  expect(argsPiegee.some(a => a === piegee || a === anodine || a.startsWith('--dangerously'))).toBe(false);
 });
 test('reprise ajoute --resume', () =>
-  expect(buildClaudeArgs(sheet, 'p', 'abc').slice(-2)).toEqual(['--resume', 'abc']));
+  expect(buildClaudeArgs(sheet, 'abc').slice(-2)).toEqual(['--resume', 'abc']));
 test('question détectée', () =>
   expect(parseOutcome('Je réfléchis\n<<QUESTION>>\nInfra ou support ?')).toEqual({ kind: 'question', text: 'Infra ou support ?' }));
 test('dernier marqueur gagnant', () =>
@@ -23,14 +34,14 @@ test('prompt initial', () =>
   expect(buildInitialPrompt(lkSheet, { idee: 'Migration Proxmox' })).toBe('Utilise les skills : lk-post, lk-humain.\nTon idée : Migration Proxmox'));
 
 test('arguments complets dans l’ordre, sans --disallowedTools si deny vide', () =>
-  expect(buildClaudeArgs(sheet, 'p', null)).toEqual([
-    '-p', 'p', '--output-format', 'stream-json', '--verbose',
+  expect(buildClaudeArgs(sheet, null)).toEqual([
+    '-p', '--output-format', 'stream-json', '--verbose',
     '--append-system-prompt', SYSTEM_APPEND,
     '--allowedTools', 'Read,Write,Edit,Glob,Grep,Skill',
   ]));
 test('--disallowedTools ajouté quand deny est renseigné', () => {
   const s = { ...sheet, permissions: { allow: ['Read'], deny: ['Bash(git push origin main)', 'WebFetch'] } };
-  expect(buildClaudeArgs(s, 'p', 'id1').slice(-6)).toEqual([
+  expect(buildClaudeArgs(s, 'id1').slice(-6)).toEqual([
     '--allowedTools', 'Read', '--disallowedTools', 'Bash(git push origin main),WebFetch', '--resume', 'id1',
   ]);
 });

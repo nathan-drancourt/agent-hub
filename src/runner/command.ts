@@ -18,9 +18,11 @@ export function buildInitialPrompt(sheet: AgentSheet, input: Record<string, stri
   return lignes.join('\n');
 }
 
-export function buildClaudeArgs(sheet: AgentSheet, prompt: string, resumeSessionId: string | null): string[] {
+// Le prompt n'est jamais un argument : le Runner l'écrit sur l'entrée standard de claude,
+// sinon un texte commençant par « - » serait lu comme une option.
+export function buildClaudeArgs(sheet: AgentSheet, resumeSessionId: string | null): string[] {
   const args = [
-    '-p', prompt,
+    '-p',
     '--output-format', 'stream-json',
     '--verbose',
     '--append-system-prompt', SYSTEM_APPEND,
