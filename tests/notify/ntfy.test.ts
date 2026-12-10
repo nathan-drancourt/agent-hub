@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { AgentSheet } from '../../src/agents/sheet.js';
 import { Bus } from '../../src/bus.js';
-import { attachNotifier, encodeHeader } from '../../src/notify/ntfy.js';
+import { attachNotifier, encodeHeader, postParDefaut } from '../../src/notify/ntfy.js';
 import type { Run } from '../../src/runs/repo.js';
 import type { RunState } from '../../src/runs/state.js';
 
@@ -42,6 +42,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 test('waiting_user : question', () => {
@@ -151,4 +152,52 @@ test('erreur synchrone de post avalée', () => {
 test('encodeHeader : RFC 2047 pour le non-ASCII, ASCII inchangé', () => {
   expect(encodeHeader('livrable prêt')).toBe('=?UTF-8?B?bGl2cmFibGUgcHLDqnQ=?=');
   expect(encodeHeader('livrable pret')).toBe('livrable pret');
+});
+
+test('URL présente dans le message d’une erreur de post : masquée dans le journal', async () => {
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  attachNotifier(bus, new Map([['redacteur', sheet]]), URL_NTFY, async (url) => {
+    throw new Error(`échec vers ${url} puis ${url}`);
+  });
+  bus.emit('run', run('error', { error: 'x' }));
+  await new Promise((r) => setTimeout(r, 0));
+  expect(log).toHaveBeenCalledWith('ntfy :', 'échec vers <url ntfy> puis <url ntfy>');
+  expect(JSON.stringify(log.mock.calls)).not.toContain(URL_NTFY);
+});
+
+test('postParDefaut : erreur fetch contenant l’URL → message fixe sans URL', async () => {
+  const url = 'https://u:secret@ntfy.example/topic';
+  vi.stubGlobal('fetch', async () => {
+    throw new TypeError(`Request cannot be constructed from a URL that includes credentials: ${url}`, {
+      cause: { code: 'ERR_INVALID_URL' },
+    });
+  });
+  const err = await postParDefaut(url, 'corps', { Title: 'x' }).catch((e: Error) => e);
+  expect(err).toBeInstanceOf(Error);
+  expect((err as Error).message).toBe("Échec de l'envoi ntfy (ERR_INVALID_URL)");
+  expect((err as Error).message).not.toContain('secret');
+});
+
+test('postParDefaut : réponse 500 → exception', async () => {
+  vi.stubGlobal('fetch', async () => new Response('', { status: 500 }));
+  await expect(postParDefaut(URL_NTFY, 'corps', { Title: 'x' })).rejects.toThrow('ntfy a répondu 500');
+});
+
+test('postParDefaut : titre non ASCII encodé en RFC 2047', async () => {
+  const fetchMock = vi.fn(async () => new Response('', { status: 200 }));
+  vi.stubGlobal('fetch', fetchMock);
+  await postParDefaut(URL_NTFY, 'corps', { Title: 'livrable prêt' });
+  expect(fetchMock).toHaveBeenCalledWith(URL_NTFY, {
+    method: 'POST',
+    body: 'corps',
+    headers: { Title: '=?UTF-8?B?bGl2cmFibGUgcHLDqnQ=?=' },
+  });
+});
+
+test('état terminal : entrée oubliée, sans notification', () => {
+  attachNotifier(bus, new Map([['redacteur', sheet]]), URL_NTFY, post);
+  bus.emit('run', run('delivered', { outcomeText: 'fini' }));
+  bus.emit('run', run('validated'));
+  bus.emit('run', run('validated'));
+  expect(envois).toHaveLength(1);
 });

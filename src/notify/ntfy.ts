@@ -1,7 +1,7 @@
 import type { AgentSheet } from '../agents/sheet.js';
 import type { Bus } from '../bus.js';
 import type { Run } from '../runs/repo.js';
-import type { RunState } from '../runs/state.js';
+import { TERMINAL, type RunState } from '../runs/state.js';
 
 export type Post = (url: string, body: string, headers: Record<string, string>) => Promise<void>;
 
@@ -12,6 +12,7 @@ const tronquer = (texte: string | null): string => Array.from(texte ?? '').slice
 const deuxChiffres = (n: number): string => String(n).padStart(2, '0');
 
 function heureLocale(epochMs: number | null): string {
+  // quota_paused a toujours un resumeAt ; repli défensif plutôt qu'une exception dans le listener.
   if (epochMs === null) return '--:--';
   const d = new Date(epochMs);
   return `${deuxChiffres(d.getHours())}:${deuxChiffres(d.getMinutes())}`;
@@ -32,15 +33,24 @@ export function encodeHeader(valeur: string): string {
   return /^[\x20-\x7e]*$/.test(valeur) ? valeur : `=?UTF-8?B?${Buffer.from(valeur, 'utf8').toString('base64')}?=`;
 }
 
-const postParDefaut: Post = async (url, body, headers) => {
+/** POST vers ntfy. Les messages d'erreur ne contiennent jamais l'URL (elle peut porter un sujet privé ou des identifiants). */
+export const postParDefaut: Post = async (url, body, headers) => {
   const encodes = Object.fromEntries(Object.entries(headers).map(([cle, valeur]) => [cle, encodeHeader(valeur)]));
-  const reponse = await fetch(url, { method: 'POST', body, headers: encodes });
-  if (!reponse.ok) throw new Error(`réponse HTTP ${reponse.status}`);
+  let reponse: Response;
+  try {
+    reponse = await fetch(url, { method: 'POST', body, headers: encodes });
+  } catch (err) {
+    const code = (err as { cause?: { code?: unknown } } | null)?.cause?.code;
+    const suffixe = typeof code === 'string' && /^[A-Z_]{1,40}$/.test(code) ? ` (${code})` : '';
+    throw new Error(`Échec de l'envoi ntfy${suffixe}`);
+  }
+  if (!reponse.ok) throw new Error(`ntfy a répondu ${reponse.status}`);
 };
 
-const journaliser = (err: unknown): void => {
-  console.error('ntfy :', err instanceof Error ? err.message : String(err));
-};
+function journaliser(err: unknown, ntfyUrl: string): void {
+  const message = err instanceof Error ? err.message : String(err);
+  console.error('ntfy :', message.split(ntfyUrl).join('<url ntfy>'));
+}
 
 /** Envoie une notification ntfy à l'entrée d'un run dans waiting_user, delivered, error ou quota_paused. */
 export function attachNotifier(
@@ -56,14 +66,15 @@ export function attachNotifier(
   bus.on('run', (run: Run) => {
     try {
       const precedent = dernierEtat.get(run.id);
-      dernierEtat.set(run.id, run.state);
+      if (TERMINAL.has(run.state)) dernierEtat.delete(run.id);
+      else dernierEtat.set(run.id, run.state);
       const message = MESSAGES[run.state];
       if (!message || precedent === run.state) return;
       const nom = sheets.get(run.agentId)?.nom ?? run.agentId;
       const { titre, corps } = message(nom, run);
-      post(ntfyUrl, corps, { Title: titre }).catch(journaliser);
+      post(ntfyUrl, corps, { Title: titre }).catch((err: unknown) => journaliser(err, ntfyUrl));
     } catch (err) {
-      journaliser(err);
+      journaliser(err, ntfyUrl);
     }
   });
 }
