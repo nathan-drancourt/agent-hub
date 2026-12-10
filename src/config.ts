@@ -1,0 +1,66 @@
+import os from 'node:os';
+import path from 'node:path';
+import { z } from 'zod';
+
+export type Config = {
+  host: string;
+  port: number;
+  dbPath: string;
+  agentsDir: string;
+  workRoot: string;
+  claudeHome: string;
+  claudeBin: string;
+  maxConcurrent: 1 | 2;
+  ntfyUrl: string | null;
+  quotaRetryMinutes: number;
+};
+
+const entier = (nom: string, min: number, max: number, defaut: number) =>
+  z
+    .string()
+    .regex(/^\d+$/, `${nom} doit être un entier`)
+    .transform(Number)
+    .pipe(z.number().int().min(min, `${nom} doit valoir au moins ${min}`).max(max, `${nom} doit valoir au plus ${max}`))
+    .optional()
+    .transform((v) => v ?? defaut);
+
+const texte = (defaut: string) =>
+  z
+    .string()
+    .min(1)
+    .optional()
+    .transform((v) => v ?? defaut);
+
+const schema = z.object({
+  HOST: z.string({ error: 'HOST est obligatoire (IP Tailscale du serveur)' }).min(1, 'HOST est obligatoire (IP Tailscale du serveur)'),
+  PORT: entier('PORT', 0, 65535, 8787),
+  DB_PATH: texte('/var/lib/agent-hub/hub.db'),
+  AGENTS_DIR: texte('./agents'),
+  WORK_ROOT: texte('/srv/work'),
+  CLAUDE_HOME: texte(path.join(os.homedir(), '.claude')),
+  CLAUDE_BIN: texte('claude'),
+  MAX_CONCURRENT: entier('MAX_CONCURRENT', 1, 2, 1),
+  NTFY_URL: z.url({ error: 'NTFY_URL doit être une URL valide' }).optional(),
+  QUOTA_RETRY_MINUTES: entier('QUOTA_RETRY_MINUTES', 1, 24 * 60, 30),
+});
+
+export function loadConfig(env: Record<string, string | undefined>): Config {
+  const res = schema.safeParse(env);
+  if (!res.success) {
+    const details = res.error.issues.map((i) => `${i.path.join('.')} : ${i.message}`).join(' ; ');
+    throw new Error(`Configuration invalide : ${details}`);
+  }
+  const e = res.data;
+  return {
+    host: e.HOST,
+    port: e.PORT,
+    dbPath: e.DB_PATH,
+    agentsDir: e.AGENTS_DIR,
+    workRoot: e.WORK_ROOT,
+    claudeHome: e.CLAUDE_HOME,
+    claudeBin: e.CLAUDE_BIN,
+    maxConcurrent: e.MAX_CONCURRENT as 1 | 2,
+    ntfyUrl: e.NTFY_URL ?? null,
+    quotaRetryMinutes: e.QUOTA_RETRY_MINUTES,
+  };
+}
