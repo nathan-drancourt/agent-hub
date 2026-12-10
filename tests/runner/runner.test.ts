@@ -21,6 +21,7 @@ let hooks: Hooks;
 let sheets: Map<string, AgentSheet>;
 let config: Config;
 let timers: (() => void)[];
+let delays: number[];
 let spawned: Spawned[];
 
 const fireTimers = () => {
@@ -56,6 +57,7 @@ const spawn: Spawner = (cmd, args, opts) => {
 
 beforeEach(() => {
   timers = [];
+  delays = [];
   spawned = [];
   repo = new RunRepo(openDb(':memory:'), new Bus(), () => NOW);
   sheets = loadSheets('agents');
@@ -79,8 +81,9 @@ beforeEach(() => {
     spawn,
     hooks,
     now: () => NOW,
-    setTimer: (fn) => {
+    setTimer: (fn, ms) => {
       timers.push(fn);
+      delays.push(ms);
       return timers.length;
     },
   });
@@ -175,4 +178,55 @@ test('afterRun en échec : journalisé sans changer l\'état', async () => {
 test('stderr journalisé ligne à ligne', async () => {
   const r = runner.enqueue('fake', { idee: 'SCENARIO=crash' }); await runner.idle();
   expect(repo.events(r.id)).toContainEqual(expect.objectContaining({ kind: 'stderr', payload: { line: 'fake-claude : plantage simulé' } }));
+});
+
+test('file périmée : un lancement n\'est jamais exécuté deux fois', async () => {
+  config.maxConcurrent = 2;
+  const fantome = repo.create('fantome', {}, 'x');
+  const r = repo.create('fake', { idee: 'SCENARIO=livrable' }, 'Ton idée : SCENARIO=livrable');
+  runner.tick(); await settle();
+  expect(spawnCount()).toBe(1);
+  expect(repo.get(r.id)!.state).toBe('delivered');
+  expect(repo.get(fantome.id)).toMatchObject({ state: 'error', error: 'Agent inconnu : fantome' });
+});
+
+test('afterRun appelé une fois après un délai dépassé', async () => {
+  let appels = 0;
+  hooks.afterRun = async () => { appels++; };
+  const r = runner.enqueue('fake', { idee: 'SCENARIO=lent' }); await new Promise(setImmediate);
+  fireTimers(); await settle();
+  expect(repo.get(r.id)!.state).toBe('error');
+  expect(appels).toBe(1);
+});
+
+test('afterRun appelé une fois après une annulation', async () => {
+  let appels = 0;
+  hooks.afterRun = async () => { appels++; };
+  const r = runner.enqueue('fake', { idee: 'SCENARIO=lent' }); await new Promise(setImmediate);
+  runner.cancel(r.id); await settle();
+  expect(repo.get(r.id)!.state).toBe('cancelled');
+  expect(appels).toBe(1);
+});
+
+test('stop : plus aucun tick périodique programmé', () => {
+  expect(timers).toHaveLength(1);
+  runner.stop(); fireTimers();
+  expect(timers).toHaveLength(0);
+});
+
+test('scheduleQuotaResume : reprise à resumeAt, seulement si encore en pause', () => {
+  const pause = (resumeAt: number) => {
+    const id = repo.create('fake', {}, 'SCENARIO=livrable').id;
+    repo.apply(id, 'start');
+    return repo.apply(id, 'quota', { resumeAt });
+  };
+  const a = pause(NOW + 5 * 60_000);
+  const b = pause(NOW - 60_000);
+  runner.stop(); fireTimers();
+  runner.scheduleQuotaResume(a); runner.scheduleQuotaResume(b);
+  expect(delays.slice(-2)).toEqual([5 * 60_000, 0]);
+  runner.cancel(b.id);
+  fireTimers();
+  expect(repo.get(a.id)!.state).not.toBe('quota_paused');
+  expect(repo.get(b.id)!.state).toBe('cancelled');
 });

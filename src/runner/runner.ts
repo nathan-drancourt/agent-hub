@@ -67,6 +67,7 @@ export class Runner {
   private readonly setTimer: (fn: () => void, ms: number) => unknown;
   private readonly slots = new Map<string, Slot>();
   private idleWaiters: (() => void)[] = [];
+  private stopped = false;
 
   constructor(deps: RunnerDeps) {
     this.repo = deps.repo;
@@ -77,6 +78,7 @@ export class Runner {
     this.now = deps.now;
     this.setTimer = deps.setTimer;
     const periodic = () => {
+      if (this.stopped) return;
       this.tick();
       this.setTimer(periodic, TICK_INTERVAL_MS);
     };
@@ -114,14 +116,28 @@ export class Runner {
     return run;
   }
 
+  /** Arrête le tick périodique de 15 s : plus aucun passage n'est programmé. */
+  stop(): void {
+    this.stopped = true;
+  }
+
+  /** Arme la reprise d'un lancement en pause de quota, à `resumeAt` (tout de suite si l'heure est passée). */
+  scheduleQuotaResume(run: Run): void {
+    const delay = Math.max(0, (run.resumeAt ?? this.now()) - this.now());
+    this.setTimer(() => {
+      if (this.repo.get(run.id)?.state !== 'quota_paused') return;
+      this.repo.apply(run.id, 'requeue');
+      this.tick();
+    }, delay);
+  }
+
   tick(): void {
     if (this.slots.size >= this.config.maxConcurrent) return;
-    const queued = this.repo
-      .list({ states: ['queued'] })
-      .reverse()
-      .filter((r) => !this.slots.has(r.id));
+    const queued = this.repo.list({ states: ['queued'] }).reverse();
     for (const run of queued) {
       if (this.slots.size >= this.config.maxConcurrent) break;
+      // La liste peut être périmée : un tick imbriqué a pu prendre ce lancement ou changer son état.
+      if (this.slots.has(run.id) || this.repo.get(run.id)?.state !== 'queued') continue;
       const slot: Slot = { child: null, settled: false };
       this.slots.set(run.id, slot);
       void this.execute(run, slot);
@@ -133,13 +149,26 @@ export class Runner {
     return new Promise((resolve) => this.idleWaiters.push(resolve));
   }
 
+  /** Occupe la place du lancement et la libère toujours, même sur une erreur inattendue. */
   private async execute(queued: Run, slot: Slot): Promise<void> {
+    try {
+      // Si un processus a été lancé, c'est sa fin (onEnd) qui libère la place.
+      if (await this.launch(queued, slot)) return;
+    } catch (err) {
+      slot.settled = true;
+      this.recordRunnerError(queued.id, err);
+    }
+    this.release(queued.id, slot);
+  }
+
+  /** Lance le tour ; renvoie vrai si un processus `claude` tourne désormais pour ce lancement. */
+  private async launch(queued: Run, slot: Slot): Promise<boolean> {
     const sheet = this.sheets.get(queued.agentId);
     if (!sheet) {
+      slot.settled = true;
       this.repo.apply(queued.id, 'start');
       this.repo.apply(queued.id, 'fail', { error: `Agent inconnu : ${queued.agentId}` });
-      this.release(queued.id);
-      return;
+      return false;
     }
     try {
       await this.hooks.beforeRun(queued, sheet);
@@ -149,14 +178,10 @@ export class Runner {
         this.repo.apply(queued.id, 'start');
         this.repo.apply(queued.id, 'fail', { error: message(err) });
       }
-      this.release(queued.id);
-      return;
+      return false;
     }
     // Annulé pendant beforeRun : on ne lance rien.
-    if (slot.settled) {
-      this.release(queued.id);
-      return;
-    }
+    if (slot.settled) return false;
 
     const run = this.repo.apply(queued.id, 'start');
     const cwd = sheet.livrable === 'deploiement' ? path.join(this.config.workRoot, run.agentId, run.id) : sheet.dossier;
@@ -170,8 +195,7 @@ export class Runner {
     } catch (err) {
       slot.settled = true;
       this.repo.apply(run.id, 'fail', { error: message(err) });
-      this.release(run.id);
-      return;
+      return false;
     }
     slot.child = child;
 
@@ -182,6 +206,33 @@ export class Runner {
     const stderr = lineSplitter((line) => {
       if (line.trim() !== '') this.repo.appendEvent(run.id, { kind: 'stderr', payload: { line } });
     });
+
+    let ended = false;
+    const onEnd = async (code: number | null, spawnError: Error | null) => {
+      if (ended) return;
+      ended = true;
+      try {
+        stdout.flush();
+        stderr.flush();
+        if (!slot.settled) {
+          slot.settled = true;
+          this.conclude(run.id, acc, code, spawnError);
+        }
+      } catch (err) {
+        this.recordRunnerError(run.id, err);
+      }
+      // Toujours après un processus lancé, quelle que soit l'issue (fin, délai, annulation) :
+      // claude a pu modifier des fichiers que afterRun doit pousser.
+      try {
+        await this.hooks.afterRun(this.repo.get(run.id)!, sheet);
+      } catch (err) {
+        this.safeAppend(run.id, { afterRunError: message(err) });
+      }
+      this.release(run.id, slot);
+    };
+    child.on('error', (err) => void onEnd(null, err));
+    child.on('close', (code) => void onEnd(code, null));
+
     child.stdout.setEncoding('utf8');
     child.stderr.setEncoding('utf8');
     child.stdout.on('data', (chunk: string) => stdout.push(chunk));
@@ -195,32 +246,13 @@ export class Runner {
       if (slot.settled) return;
       slot.settled = true;
       child.kill('SIGTERM');
-      this.repo.apply(run.id, 'fail', { error: `Délai dépassé (${sheet.delaiMaxMinutes} min)` });
-    }, sheet.delaiMaxMinutes * 60_000);
-
-    let ended = false;
-    const onEnd = async (code: number | null, spawnError: Error | null) => {
-      if (ended) return;
-      ended = true;
-      stdout.flush();
-      stderr.flush();
-      if (!slot.settled) {
-        slot.settled = true;
-        try {
-          this.conclude(run.id, acc, code, spawnError);
-        } catch (err) {
-          this.repo.appendEvent(run.id, { kind: 'system', payload: { runnerError: message(err) } });
-        }
-        try {
-          await this.hooks.afterRun(this.repo.get(run.id)!, sheet);
-        } catch (err) {
-          this.repo.appendEvent(run.id, { kind: 'system', payload: { afterRunError: message(err) } });
-        }
+      try {
+        this.repo.apply(run.id, 'fail', { error: `Délai dépassé (${sheet.delaiMaxMinutes} min)` });
+      } catch (err) {
+        this.recordRunnerError(run.id, err);
       }
-      this.release(run.id);
-    };
-    child.on('error', (err) => void onEnd(null, err));
-    child.on('close', (code) => void onEnd(code, null));
+    }, sheet.delaiMaxMinutes * 60_000);
+    return true;
   }
 
   /** Décide l'issue d'un tour terminé normalement. */
@@ -228,12 +260,11 @@ export class Runner {
     const res = acc.result();
     const sessionId = res.sessionId ?? undefined;
     if (res.quotaHit) {
-      this.repo.apply(runId, 'quota', { sessionId, resumeAt: this.now() + this.config.quotaRetryMinutes * 60_000 });
-      this.setTimer(() => {
-        if (this.repo.get(runId)?.state !== 'quota_paused') return;
-        this.repo.apply(runId, 'requeue');
-        this.tick();
-      }, this.config.quotaRetryMinutes * 60_000);
+      const paused = this.repo.apply(runId, 'quota', {
+        sessionId,
+        resumeAt: this.now() + this.config.quotaRetryMinutes * 60_000,
+      });
+      this.scheduleQuotaResume(paused);
       return;
     }
     if (spawnError) {
@@ -249,8 +280,29 @@ export class Runner {
     this.repo.apply(runId, outcome.kind === 'question' ? 'question' : 'deliver', { sessionId, outcomeText: outcome.text });
   }
 
+  /** Erreur imprévue du Runner : journalisée, et le lancement passe en erreur s'il est resté en cours ou en file. */
+  private recordRunnerError(runId: string, err: unknown): void {
+    this.safeAppend(runId, { runnerError: message(err) });
+    try {
+      const state = this.repo.get(runId)?.state;
+      if (state === 'queued') this.repo.apply(runId, 'start');
+      if (state === 'queued' || state === 'running') this.repo.apply(runId, 'fail', { error: message(err) });
+    } catch (again) {
+      this.safeAppend(runId, { runnerError: message(again) });
+    }
+  }
+
+  private safeAppend(runId: string, payload: Record<string, unknown>): void {
+    try {
+      this.repo.appendEvent(runId, { kind: 'system', payload });
+    } catch {
+      // Base indisponible : rien de plus à faire sans risquer une erreur non rattrapée.
+    }
+  }
+
   /** Libère la place du lancement, démarre la suite de la file et réveille `idle()` si tout est calme. */
-  private release(runId: string): void {
+  private release(runId: string, slot: Slot): void {
+    if (this.slots.get(runId) !== slot) return;
     this.slots.delete(runId);
     this.tick();
     if (this.slots.size === 0) {
