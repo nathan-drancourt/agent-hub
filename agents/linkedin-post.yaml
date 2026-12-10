@@ -1,0 +1,10 @@
+nom: LinkedIn post
+couleur: "#0a66c2"
+skills: [lk-post, lk-humain]
+dossier: ~/.claude/linkedin
+entrees:
+  - { cle: idee, libelle: "Ton idée", type: texte }
+  - { cle: format, libelle: "Format", type: choix, options: [post, carrousel] }
+livrable: texte
+permissions:
+  allow: [Read, Write, Edit, Glob, Grep, Skill]

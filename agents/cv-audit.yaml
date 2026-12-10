@@ -1,0 +1,10 @@
+nom: CV audit
+couleur: "#a371f7"
+skills: [cv-audit]
+dossier: ~/.claude/cv
+entrees:
+  - { cle: cv, libelle: "Ton CV", type: fichier }
+  - { cle: offre, libelle: "Offre visée", type: texte }
+livrable: fichier
+permissions:
+  allow: [Read, Write, Edit, Glob, Grep, Skill]

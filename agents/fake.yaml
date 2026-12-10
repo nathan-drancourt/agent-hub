@@ -1,0 +1,9 @@
+nom: Agent factice
+couleur: "#8b949e"
+skills: []
+dossier: .
+entrees:
+  - { cle: idee, libelle: "Ton idée", type: texte }
+livrable: texte
+permissions:
+  allow: [Read]
