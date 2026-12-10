@@ -1,0 +1,262 @@
+import type { ChildProcessWithoutNullStreams } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import type { AgentSheet } from '../agents/sheet.js';
+import type { Config } from '../config.js';
+import type { Run, RunRepo } from '../runs/repo.js';
+import { buildClaudeArgs, buildInitialPrompt, parseOutcome } from './command.js';
+import { StreamAccumulator } from './stream.js';
+
+export type Spawner = (
+  cmd: string,
+  args: string[],
+  opts: { cwd: string; env: NodeJS.ProcessEnv },
+) => ChildProcessWithoutNullStreams;
+
+export type Hooks = {
+  beforeRun(run: Run, sheet: AgentSheet): Promise<void>;
+  afterRun(run: Run, sheet: AgentSheet): Promise<void>;
+};
+
+export type RunnerDeps = {
+  repo: RunRepo;
+  sheets: Map<string, AgentSheet>;
+  config: Config;
+  spawn: Spawner;
+  hooks?: Hooks;
+  now: () => number;
+  setTimer: (fn: () => void, ms: number) => unknown;
+};
+
+const TICK_INTERVAL_MS = 15_000;
+
+const NO_HOOKS: Hooks = { beforeRun: async () => {}, afterRun: async () => {} };
+
+/** Un lancement qui occupe une place : `beforeRun` en cours, processus vivant ou `afterRun` en cours. */
+type Slot = {
+  child: ChildProcessWithoutNullStreams | null;
+  /** Vrai dès que l'issue du tour est décidée (fin normale, délai, annulation) : une seule transition. */
+  settled: boolean;
+};
+
+const message = (err: unknown): string => (err instanceof Error ? err.message : String(err));
+
+/** Découpe un flux texte en lignes, en gardant la ligne incomplète jusqu'au morceau suivant. */
+function lineSplitter(onLine: (line: string) => void) {
+  let rest = '';
+  return {
+    push(chunk: string) {
+      const parts = (rest + chunk).split('\n');
+      rest = parts.pop()!;
+      for (const p of parts) onLine(p.replace(/\r$/, ''));
+    },
+    flush() {
+      if (rest !== '') onLine(rest.replace(/\r$/, ''));
+      rest = '';
+    },
+  };
+}
+
+export class Runner {
+  private readonly repo: RunRepo;
+  private readonly sheets: Map<string, AgentSheet>;
+  private readonly config: Config;
+  private readonly spawn: Spawner;
+  private readonly hooks: Hooks;
+  private readonly now: () => number;
+  private readonly setTimer: (fn: () => void, ms: number) => unknown;
+  private readonly slots = new Map<string, Slot>();
+  private idleWaiters: (() => void)[] = [];
+
+  constructor(deps: RunnerDeps) {
+    this.repo = deps.repo;
+    this.sheets = deps.sheets;
+    this.config = deps.config;
+    this.spawn = deps.spawn;
+    this.hooks = deps.hooks ?? NO_HOOKS;
+    this.now = deps.now;
+    this.setTimer = deps.setTimer;
+    const periodic = () => {
+      this.tick();
+      this.setTimer(periodic, TICK_INTERVAL_MS);
+    };
+    this.setTimer(periodic, TICK_INTERVAL_MS);
+  }
+
+  enqueue(agentId: string, input: Record<string, string>): Run {
+    const sheet = this.sheets.get(agentId);
+    if (!sheet) throw new Error(`Agent inconnu : ${agentId}`);
+    const run = this.repo.create(agentId, input, buildInitialPrompt(sheet, input));
+    this.tick();
+    return run;
+  }
+
+  answer(runId: string, text: string): Run {
+    const run = this.repo.apply(runId, 'answer', { pendingPrompt: text });
+    this.tick();
+    return run;
+  }
+
+  retouch(runId: string, text: string): Run {
+    const run = this.repo.apply(runId, 'retouch', { pendingPrompt: text });
+    this.tick();
+    return run;
+  }
+
+  cancel(runId: string): Run {
+    const slot = this.slots.get(runId);
+    if (slot && !slot.settled) {
+      slot.settled = true;
+      slot.child?.kill('SIGTERM');
+    }
+    const run = this.repo.apply(runId, 'cancel');
+    this.tick();
+    return run;
+  }
+
+  tick(): void {
+    if (this.slots.size >= this.config.maxConcurrent) return;
+    const queued = this.repo
+      .list({ states: ['queued'] })
+      .reverse()
+      .filter((r) => !this.slots.has(r.id));
+    for (const run of queued) {
+      if (this.slots.size >= this.config.maxConcurrent) break;
+      const slot: Slot = { child: null, settled: false };
+      this.slots.set(run.id, slot);
+      void this.execute(run, slot);
+    }
+  }
+
+  idle(): Promise<void> {
+    if (this.slots.size === 0) return Promise.resolve();
+    return new Promise((resolve) => this.idleWaiters.push(resolve));
+  }
+
+  private async execute(queued: Run, slot: Slot): Promise<void> {
+    const sheet = this.sheets.get(queued.agentId);
+    if (!sheet) {
+      this.repo.apply(queued.id, 'start');
+      this.repo.apply(queued.id, 'fail', { error: `Agent inconnu : ${queued.agentId}` });
+      this.release(queued.id);
+      return;
+    }
+    try {
+      await this.hooks.beforeRun(queued, sheet);
+    } catch (err) {
+      if (!slot.settled) {
+        slot.settled = true;
+        this.repo.apply(queued.id, 'start');
+        this.repo.apply(queued.id, 'fail', { error: message(err) });
+      }
+      this.release(queued.id);
+      return;
+    }
+    // Annulé pendant beforeRun : on ne lance rien.
+    if (slot.settled) {
+      this.release(queued.id);
+      return;
+    }
+
+    const run = this.repo.apply(queued.id, 'start');
+    const cwd = sheet.livrable === 'deploiement' ? path.join(this.config.workRoot, run.agentId, run.id) : sheet.dossier;
+    const env = { ...process.env };
+    delete env.ANTHROPIC_API_KEY;
+
+    let child: ChildProcessWithoutNullStreams;
+    try {
+      if (sheet.livrable === 'deploiement') fs.mkdirSync(cwd, { recursive: true });
+      child = this.spawn(this.config.claudeBin, buildClaudeArgs(sheet, run.sessionId), { cwd, env });
+    } catch (err) {
+      slot.settled = true;
+      this.repo.apply(run.id, 'fail', { error: message(err) });
+      this.release(run.id);
+      return;
+    }
+    slot.child = child;
+
+    const acc = new StreamAccumulator();
+    const stdout = lineSplitter((line) => {
+      for (const e of acc.push(line)) this.repo.appendEvent(run.id, e);
+    });
+    const stderr = lineSplitter((line) => {
+      if (line.trim() !== '') this.repo.appendEvent(run.id, { kind: 'stderr', payload: { line } });
+    });
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+    child.stdout.on('data', (chunk: string) => stdout.push(chunk));
+    child.stderr.on('data', (chunk: string) => stderr.push(chunk));
+    // Le processus peut se terminer avant d'avoir lu son entrée : EPIPE sans conséquence.
+    child.stdin.on('error', () => {});
+    child.stdin.write(run.pendingPrompt ?? '');
+    child.stdin.end();
+
+    this.setTimer(() => {
+      if (slot.settled) return;
+      slot.settled = true;
+      child.kill('SIGTERM');
+      this.repo.apply(run.id, 'fail', { error: `Délai dépassé (${sheet.delaiMaxMinutes} min)` });
+    }, sheet.delaiMaxMinutes * 60_000);
+
+    let ended = false;
+    const onEnd = async (code: number | null, spawnError: Error | null) => {
+      if (ended) return;
+      ended = true;
+      stdout.flush();
+      stderr.flush();
+      if (!slot.settled) {
+        slot.settled = true;
+        try {
+          this.conclude(run.id, acc, code, spawnError);
+        } catch (err) {
+          this.repo.appendEvent(run.id, { kind: 'system', payload: { runnerError: message(err) } });
+        }
+        try {
+          await this.hooks.afterRun(this.repo.get(run.id)!, sheet);
+        } catch (err) {
+          this.repo.appendEvent(run.id, { kind: 'system', payload: { afterRunError: message(err) } });
+        }
+      }
+      this.release(run.id);
+    };
+    child.on('error', (err) => void onEnd(null, err));
+    child.on('close', (code) => void onEnd(code, null));
+  }
+
+  /** Décide l'issue d'un tour terminé normalement. */
+  private conclude(runId: string, acc: StreamAccumulator, code: number | null, spawnError: Error | null): void {
+    const res = acc.result();
+    const sessionId = res.sessionId ?? undefined;
+    if (res.quotaHit) {
+      this.repo.apply(runId, 'quota', { sessionId, resumeAt: this.now() + this.config.quotaRetryMinutes * 60_000 });
+      this.setTimer(() => {
+        if (this.repo.get(runId)?.state !== 'quota_paused') return;
+        this.repo.apply(runId, 'requeue');
+        this.tick();
+      }, this.config.quotaRetryMinutes * 60_000);
+      return;
+    }
+    if (spawnError) {
+      this.repo.apply(runId, 'fail', { sessionId, error: `Impossible de lancer claude : ${spawnError.message}` });
+      return;
+    }
+    if (code !== 0 || res.isError) {
+      const error = res.isError && res.finalText ? res.finalText : `claude s'est arrêté avec le code ${code}`;
+      this.repo.apply(runId, 'fail', { sessionId, error });
+      return;
+    }
+    const outcome = parseOutcome(res.finalText ?? '');
+    this.repo.apply(runId, outcome.kind === 'question' ? 'question' : 'deliver', { sessionId, outcomeText: outcome.text });
+  }
+
+  /** Libère la place du lancement, démarre la suite de la file et réveille `idle()` si tout est calme. */
+  private release(runId: string): void {
+    this.slots.delete(runId);
+    this.tick();
+    if (this.slots.size === 0) {
+      const waiters = this.idleWaiters;
+      this.idleWaiters = [];
+      for (const w of waiters) w();
+    }
+  }
+}
