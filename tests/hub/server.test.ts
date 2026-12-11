@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
-import { afterEach, beforeEach, expect, test } from 'vitest';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import WebSocket from 'ws';
 import { loadSheets, parseSheet, type AgentSheet } from '../../src/agents/sheet.js';
 import { Bus } from '../../src/bus.js';
@@ -247,4 +247,46 @@ test('le WebSocket relaie run et event', async () => {
     runId: run.id,
     event: { id: expect.any(Number), ts: NOW, kind: expect.any(String), payload: expect.any(Object) },
   });
+});
+
+test('erreurs du routeur en français : URL mal encodée 400, identifiant trop long 414', async () => {
+  const cases: [string, number][] = [
+    ['/api/runs/%E0', 400],
+    [`/api/runs/${'x'.repeat(101)}`, 414],
+  ];
+  for (const [url, status] of cases) {
+    const res = await get(url);
+    expect(res.statusCode).toBe(status);
+    expect(res.json()).toEqual({ erreur: 'Requête invalide' });
+  }
+});
+
+test('type de contenu non pris en charge : 415 en français', async () => {
+  const res = await app.inject({
+    method: 'POST',
+    url: '/api/runs',
+    headers: { 'content-type': 'application/xml' },
+    payload: '<run agentId="fake"/>',
+  });
+  expect(res.statusCode).toBe(415);
+  expect(res.json()).toEqual({ erreur: 'Type de contenu non pris en charge' });
+});
+
+test('erreur interne : 500 en français et journalisée', async () => {
+  const panne = new Error('base indisponible');
+  const brokenRepo = Object.create(repo) as RunRepo;
+  brokenRepo.list = () => {
+    throw panne;
+  };
+  const log = vi.fn();
+  const broken = buildServer({ runner, repo: brokenRepo, bus, sheets, log });
+  try {
+    const res = await broken.inject({ method: 'GET', url: '/api/runs' });
+    expect(res.statusCode).toBe(500);
+    expect(res.json()).toEqual({ erreur: 'Erreur interne du serveur' });
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(log).toHaveBeenCalledWith(expect.any(String), panne);
+  } finally {
+    await broken.close();
+  }
 });

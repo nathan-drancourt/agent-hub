@@ -8,7 +8,14 @@ import type { Runner } from '../runner/runner.js';
 import type { Run, RunRepo } from '../runs/repo.js';
 import { IllegalTransition, type RunState } from '../runs/state.js';
 
-export type ServerDeps = { runner: Runner; repo: RunRepo; bus: Bus; sheets: Map<string, AgentSheet> };
+export type ServerDeps = {
+  runner: Runner;
+  repo: RunRepo;
+  bus: Bus;
+  sheets: Map<string, AgentSheet>;
+  /** Journal des erreurs internes ; stderr par défaut (journald en production). */
+  log?: (message: string, err: unknown) => void;
+};
 
 /** Clé par état : TypeScript exige qu'aucun état ne manque. */
 const RUN_STATES: Record<RunState, true> = {
@@ -39,6 +46,13 @@ class ApiError extends Error {
 
 const invalid = () => new ApiError(400, 'Requête invalide');
 
+/** Message français d'une erreur 4xx de Fastify, qui garde son statut d'origine. */
+function clientErrorMessage(status: number): string {
+  if (status === 413) return 'Requête trop volumineuse';
+  if (status === 415) return 'Type de contenu non pris en charge';
+  return 'Requête invalide';
+}
+
 function parse<T>(schema: z.ZodType<T>, value: unknown): T {
   const res = schema.safeParse(value);
   if (!res.success) throw invalid();
@@ -63,7 +77,15 @@ function checkInput(sheet: AgentSheet, input: Record<string, string>): void {
 
 export function buildServer(deps: ServerDeps): FastifyInstance {
   const { runner, repo, bus, sheets } = deps;
-  const app = Fastify({ logger: false });
+  const log = deps.log ?? ((message: string, err: unknown) => console.error(message, err));
+  const app = Fastify({
+    logger: false,
+    // Erreurs du routeur (URL mal encodée, paramètre trop long) : sans cette option, Fastify répond en anglais.
+    frameworkErrors: (err, _req, reply: FastifyReply) => {
+      const status = err.code === 'FST_ERR_MAX_PARAM_LENGTH' ? 414 : 400;
+      void reply.code(status).send({ erreur: 'Requête invalide' });
+    },
+  });
 
   app.setErrorHandler((err: unknown, _req, reply: FastifyReply) => {
     if (err instanceof ApiError) return reply.code(err.status).send({ erreur: err.message });
@@ -71,10 +93,11 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
       return reply.code(409).send({ erreur: `Ce lancement n'attend pas cette action (état : ${err.from})` });
     }
     const status = (err as { statusCode?: unknown }).statusCode;
-    // Erreurs de Fastify lui-même (JSON cassé, type de contenu refusé…) : toujours en français.
+    // Erreurs de Fastify lui-même (JSON cassé, type de contenu refusé…) : statut d'origine, message français.
     if (typeof status === 'number' && status >= 400 && status < 500) {
-      return reply.code(400).send({ erreur: 'Requête invalide' });
+      return reply.code(status).send({ erreur: clientErrorMessage(status) });
     }
+    log('Erreur interne du hub', err);
     return reply.code(500).send({ erreur: 'Erreur interne du serveur' });
   });
   app.setNotFoundHandler((_req, reply) => reply.code(404).send({ erreur: 'Route introuvable' }));
