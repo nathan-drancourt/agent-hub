@@ -31,11 +31,11 @@ afterAll(() => fs.rmSync(base, { recursive: true, force: true }));
 
 type Entree = { tool_name: string; tool_input: Record<string, unknown>; cwd?: string; hook_event_name?: string };
 
-function lancer(entree: Entree | string, env: Record<string, string | undefined> = {}): string {
+function lancerBrut(entree: Entree | string, env: Record<string, string | undefined> = {}, evenement = 'PermissionRequest') {
   const json = typeof entree === 'string'
     ? entree
-    : JSON.stringify({ hook_event_name: 'PermissionRequest', cwd: ecriture, ...entree });
-  const r = spawnSync(process.execPath, [HOOK], {
+    : JSON.stringify({ hook_event_name: evenement, cwd: ecriture, ...entree });
+  return spawnSync(process.execPath, [HOOK], {
     input: json,
     encoding: 'utf8',
     env: {
@@ -45,9 +45,14 @@ function lancer(entree: Entree | string, env: Record<string, string | undefined>
       USERPROFILE: home,
       AGENT_HUB_WRITE_DIR: ecriture,
       AGENT_HUB_SCRIPTS: JSON.stringify([humaniser, detecter]),
+      AGENT_HUB_SKILLS: JSON.stringify(['lk-post', 'lk-humain']),
       ...env,
     },
   });
+}
+
+function lancer(entree: Entree | string, env: Record<string, string | undefined> = {}): string {
+  const r = lancerBrut(entree, env);
   expect(r.status).toBe(0);
   expect(r.stderr).toBe('');
   return r.stdout;
@@ -114,7 +119,31 @@ describe('Write et Edit', () => {
     expect(ecrire(path.join(ecriture, '.git', 'config'))).toBe(false);
     expect(ecrire(path.join(ecriture, 'sous', '.git', 'hooks', 'pre-commit'))).toBe(false);
     expect(ecrire(path.join(ecriture, '.claude', 'settings.json'))).toBe(false);
-    expect(ecrire(path.join(ecriture, '.gitignore'))).toBe(true);
+    expect(ecrire(path.join(ecriture, '.gitignore'))).toBe(false);
+  });
+  test('segment commençant par un point refusé', () => {
+    expect(ecrire(path.join(ecriture, '.env'))).toBe(false);
+    expect(ecrire(path.join(ecriture, '.cache', 'x.md'))).toBe(false);
+    expect(ecrire(path.join(ecriture, 'sous', '.hidden.md'))).toBe(false);
+  });
+  test('noms réservés refusés, majuscules indifférentes', () => {
+    expect(ecrire(path.join(ecriture, 'CLAUDE.md'))).toBe(false);
+    expect(ecrire(path.join(ecriture, 'sous', 'claude.md'))).toBe(false);
+    expect(ecrire(path.join(ecriture, 'CLAUDE.local.md'))).toBe(false);
+    expect(ecrire(path.join(ecriture, 'Package.json'))).toBe(false);
+    expect(ecrire(path.join(ecriture, 'node_modules', 'x.md'))).toBe(false);
+  });
+  test('extensions permises seulement', () => {
+    for (const ext of ['md', 'txt', 'json', 'csv', 'docx', 'pdf', 'html', 'MD']) {
+      expect(ecrire(path.join(ecriture, `f.${ext}`)), ext).toBe(true);
+    }
+    for (const nom of ['f.mjs', 'f.js', 'f.sh', 'Makefile', 'f.md.mjs', 'f']) {
+      expect(ecrire(path.join(ecriture, nom)), nom).toBe(false);
+    }
+  });
+  test('segment .. refusé avant résolution, même s’il retombe dans le dossier', () => {
+    expect(ecrire(path.join(ecriture, 'sous') + '/../post.txt')).toBe(false);
+    expect(ecrire('sous/../post.txt')).toBe(false);
   });
   test('chemin commençant par ~ refusé (expansion incertaine)', () => expect(ecrire('~/x.txt')).toBe(false));
   test('autres outils refusés', () => {
@@ -232,8 +261,12 @@ describe('Bash', () => {
 describe('entrées invalides : rien n’est imprimé', () => {
   const ok = () => ({ tool_name: 'Write', tool_input: { file_path: path.join(ecriture, 'x.txt') } });
   test('cas témoin autorisé', () => expect(autorise(ok())).toBe(true));
-  test('JSON invalide', () => expect(autorise('pas du json')).toBe(false));
-  test('autre événement', () => expect(autorise({ ...ok(), hook_event_name: 'PreToolUse' })).toBe(false));
+  test('JSON invalide : code 2, rien sur la sortie standard', () => {
+    const r = lancerBrut('pas du json');
+    expect(r.status).toBe(2);
+    expect(r.stdout).toBe('');
+  });
+  test('autre événement', () => expect(autorise({ ...ok(), hook_event_name: 'PostToolUse' })).toBe(false));
   test('variables absentes ou invalides', () => {
     expect(autorise(ok(), { AGENT_HUB_WRITE_DIR: undefined })).toBe(false);
     expect(autorise(ok(), { AGENT_HUB_SCRIPTS: undefined })).toBe(false);
@@ -242,4 +275,74 @@ describe('entrées invalides : rien n’est imprimé', () => {
     expect(autorise(ok(), { AGENT_HUB_WRITE_DIR: path.join(base, 'absent') })).toBe(false);
   });
   test('file_path manquant', () => expect(autorise({ tool_name: 'Write', tool_input: {} })).toBe(false));
+});
+
+describe('Bash : règles de chemin des arguments', () => {
+  test('cible de -o ou --out : extensions permises seulement', () => {
+    expect(bash(`node ${fp(humaniser)} a.txt -o propre.md`)).toBe(true);
+    expect(bash(`node ${fp(humaniser)} a.txt --out propre.txt`)).toBe(true);
+    expect(bash(`node ${fp(humaniser)} a.txt -o propre.mjs`)).toBe(false);
+    expect(bash(`node ${fp(humaniser)} a.txt --out propre.sh`)).toBe(false);
+  });
+  test('argument : point en tête de segment, noms réservés et .. refusés', () => {
+    expect(bash(`node ${fp(humaniser)} .env`)).toBe(false);
+    expect(bash(`node ${fp(humaniser)} a.txt -o CLAUDE.md`)).toBe(false);
+    expect(bash(`node ${fp(humaniser)} node_modules/x.txt`)).toBe(false);
+    expect(bash(`node ${fp(humaniser)} sous/../a.txt`)).toBe(false);
+    expect(bash(`node ${fp(humaniser)} './a.txt'`)).toBe(true);
+  });
+});
+
+const PRE = 'PreToolUse';
+type Verdict = 'rien' | 'refus' | 'code2';
+function avant(entree: Entree | string, env: Record<string, string | undefined> = {}): Verdict {
+  const r = lancerBrut(entree, env, PRE);
+  if (r.status === 2) {
+    expect(r.stdout).toBe('');
+    return 'code2';
+  }
+  expect(r.status).toBe(0);
+  if (r.stdout === '') return 'rien';
+  const sortie = JSON.parse(r.stdout);
+  expect(sortie.hookSpecificOutput).toMatchObject({ hookEventName: PRE, permissionDecision: 'deny' });
+  expect(sortie.hookSpecificOutput.permissionDecisionReason).toEqual(expect.any(String));
+  return 'refus';
+}
+const sansEcriture = { AGENT_HUB_WRITE_DIR: undefined, AGENT_HUB_SCRIPTS: undefined };
+
+describe('PreToolUse : refus explicite de tout ce que la règle ne permet pas', () => {
+  test('appels permis : rien imprimé', () => {
+    expect(avant({ tool_name: 'Write', tool_input: { file_path: path.join(ecriture, 'p.md') } })).toBe('rien');
+    expect(avant({ tool_name: 'Edit', tool_input: { file_path: path.join(ecriture, 'brouillon.txt') } })).toBe('rien');
+    expect(avant({ tool_name: 'Bash', tool_input: { command: `node ${fp(humaniser)} a.txt` } })).toBe('rien');
+    expect(avant({ tool_name: 'Skill', tool_input: { skill: 'lk-humain' } })).toBe('rien');
+  });
+  test('appels non permis : refus', () => {
+    expect(avant({ tool_name: 'Write', tool_input: { file_path: path.join(dehors, 'p.md') } })).toBe('refus');
+    expect(avant({ tool_name: 'Bash', tool_input: { command: 'touch x.txt' } })).toBe('refus');
+    expect(avant({ tool_name: 'Bash', tool_input: { command: `node ${fp(nonListe)} a.txt` } })).toBe('refus');
+    expect(avant({ tool_name: 'MultiEdit', tool_input: { file_path: path.join(ecriture, 'p.md'), edits: [] } })).toBe('refus');
+    expect(avant({ tool_name: 'NotebookEdit', tool_input: { notebook_path: path.join(ecriture, 'n.ipynb') } })).toBe('refus');
+    expect(avant({ tool_name: 'BashOutput', tool_input: {} })).toBe('refus');
+  });
+  test('Skill : seulement les skills de la fiche', () => {
+    expect(avant({ tool_name: 'Skill', tool_input: { skill: 'lk-post' } })).toBe('rien');
+    expect(avant({ tool_name: 'Skill', tool_input: { skill: 'gh-depot' } })).toBe('refus');
+    expect(avant({ tool_name: 'Skill', tool_input: {} })).toBe('refus');
+    expect(avant({ tool_name: 'Skill', tool_input: { skill: 'lk-post' } }, { AGENT_HUB_SKILLS: '[]' })).toBe('refus');
+  });
+  test('fiche sans dossier d’écriture : ni écriture ni Bash, Skill toujours possible', () => {
+    expect(avant({ tool_name: 'Write', tool_input: { file_path: path.join(ecriture, 'p.md') } }, sansEcriture)).toBe('refus');
+    expect(avant({ tool_name: 'Bash', tool_input: { command: `node ${fp(humaniser)} a.txt` } }, sansEcriture)).toBe('refus');
+    expect(avant({ tool_name: 'Skill', tool_input: { skill: 'lk-post' } }, sansEcriture)).toBe('rien');
+    expect(autorise({ tool_name: 'Write', tool_input: { file_path: path.join(ecriture, 'p.md') } }, sansEcriture)).toBe(false);
+  });
+  test('échec fermé : entrée illisible, configuration absente ou invalide → code 2', () => {
+    expect(avant('pas du json')).toBe('code2');
+    const w = { tool_name: 'Write', tool_input: { file_path: path.join(ecriture, 'p.md') } };
+    expect(avant(w, { AGENT_HUB_SKILLS: undefined })).toBe('code2');
+    expect(avant(w, { AGENT_HUB_SKILLS: '{"a":1}' })).toBe('code2');
+    expect(avant(w, { AGENT_HUB_SCRIPTS: undefined })).toBe('code2');
+    expect(avant(w, { AGENT_HUB_WRITE_DIR: path.join(base, 'absent') })).toBe('code2');
+  });
 });

@@ -20,14 +20,28 @@ export function buildInitialPrompt(sheet: AgentSheet, input: Record<string, stri
   return lignes.join('\n');
 }
 
-/** Refus ajoutés à toutes les fiches : secrets du serveur et configuration partagée de Claude. */
+/** Refus ajoutés à toutes les fiches : secrets du serveur, configuration partagée de Claude et sous-agents. */
 const GLOBAL_DENY = [
   'Read(//proc/**)',
   'Read(//etc/agent-hub/**)',
+  'Read(~/.ssh/**)',
+  'Read(~/.claude.json)',
+  'Read(~/.claude/.credentials*)',
+  'Read(//dev/**)',
+  'Read(//srv/work/**)',
   'Edit(~/.claude/skills/**)',
   'Edit(~/.claude/CLAUDE.md)',
   'Edit(~/.claude/settings.json)',
+  'Agent',
+  'Task',
 ];
+
+/** Aucun serveur MCP : ni ceux de la configuration utilisateur ni ceux d'un projet. */
+const NO_MCP = ['--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}'];
+
+/** `Skill` nu autoriserait n'importe quel skill synchronisé : il devient un `Skill(<nom>)` par skill de la fiche. */
+const allowRules = (sheet: AgentSheet): string[] =>
+  sheet.permissions.allow.flatMap((rule) => (rule === 'Skill' ? sheet.skills.map((s) => `Skill(${s})`) : [rule]));
 
 // Le prompt n'est jamais un argument : le Runner l'écrit sur l'entrée standard de claude,
 // sinon un texte commençant par « - » serait lu comme une option.
@@ -39,11 +53,13 @@ export function buildClaudeArgs(sheet: AgentSheet, resumeSessionId: string | nul
     // Toujours explicite : un settings.json de l'utilisateur ne doit pas élargir le mode.
     '--permission-mode', 'default',
     '--append-system-prompt', SYSTEM_APPEND,
-    '--allowedTools', sheet.permissions.allow.join(','),
+    '--allowedTools', allowRules(sheet).join(','),
   ];
   args.push('--disallowedTools', [...new Set([...sheet.permissions.deny, ...GLOBAL_DENY])].join(','));
-  // Les dossiers .claude sont protégés en mode -p : le hook seul autorise l'écriture dans `ecriture`.
-  if (sheet.ecriture !== null) args.push('--settings', permissionSettings());
+  args.push(...NO_MCP);
+  // Hooks pour toutes les fiches : PreToolUse verrouille Bash, l'écriture et Skill ; PermissionRequest
+  // accorde seulement l'écriture dans `ecriture` et les scripts listés (dossiers .claude protégés en -p).
+  args.push('--settings', permissionSettings());
   if (resumeSessionId !== null) args.push('--resume', resumeSessionId);
   return args;
 }

@@ -11,22 +11,26 @@ function citer(chemin: string): string {
   return `"${p}"`;
 }
 
-/** Réglages passés par `--settings` : le hook décide des demandes Write, Edit et Bash. */
+/**
+ * Réglages passés par `--settings` à toutes les fiches. PreToolUse refuse tout appel d'outil sensible
+ * que la règle du hook ne permet pas, même pré-approuvé (allowed-tools d'un skill par exemple) ;
+ * PermissionRequest accorde les appels permis que la protection des dossiers .claude refuserait.
+ * Les commandes « ! » exécutées au chargement d'un skill sont coupées.
+ */
 export function permissionSettings(): string {
+  const hooks = [{ type: 'command', command: `${citer(process.execPath)} ${citer(PERMISSION_HOOK)}` }];
   return JSON.stringify({
+    disableSkillShellExecution: true,
     hooks: {
-      PermissionRequest: [
-        {
-          matcher: 'Write|Edit|Bash',
-          hooks: [{ type: 'command', command: `${citer(process.execPath)} ${citer(PERMISSION_HOOK)}` }],
-        },
-      ],
+      PreToolUse: [{ matcher: 'Bash|Write|Edit|MultiEdit|NotebookEdit|Skill', hooks }],
+      PermissionRequest: [{ matcher: 'Write|Edit|Bash', hooks }],
     },
   });
 }
 
-/** Configuration du hook, ajoutée à l'environnement de claude seulement si la fiche a un dossier d'écriture. */
+/** Configuration du hook pour l'environnement de claude : dossier d'écriture et scripts seulement si la fiche en a. */
 export function permissionEnv(sheet: AgentSheet): Record<string, string> {
-  if (sheet.ecriture === null) return {};
-  return { AGENT_HUB_WRITE_DIR: sheet.ecriture, AGENT_HUB_SCRIPTS: JSON.stringify(sheet.scripts) };
+  const env: Record<string, string> = { AGENT_HUB_SKILLS: JSON.stringify(sheet.skills) };
+  if (sheet.ecriture === null) return env;
+  return { ...env, AGENT_HUB_WRITE_DIR: sheet.ecriture, AGENT_HUB_SCRIPTS: JSON.stringify(sheet.scripts) };
 }

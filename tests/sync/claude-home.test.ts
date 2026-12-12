@@ -243,3 +243,57 @@ test('diff --cached en échec : index vidé avant l’erreur', async () => {
   await expect(syncPush(a, 'agent-hub: x 1', failingDiff, ['sk-ant-oat01-secret-de-test'])).rejects.toBeInstanceOf(SyncError);
   expect(git(a, 'diff', '--cached', '--name-only')).toBe('');
 });
+
+test('clé privée ajoutée refusée même sans secret configuré', async () => {
+  const before = commitCount(a);
+  fs.writeFileSync(path.join(a, 'cle.txt'), '-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----\n');
+  await expect(syncPush(a, 'agent-hub: x 1')).rejects.toThrow(
+    new SyncError('Synchro de ~/.claude impossible : un secret a été détecté'),
+  );
+  expect(commitCount(a)).toBe(before);
+  expect(git(a, 'diff', '--cached', '--name-only')).toBe('');
+});
+
+test('secret dans un nom de fichier indexé refusé', async () => {
+  const secret = 'sk-ant-oat01-secret-de-test';
+  fs.writeFileSync(path.join(a, `${secret}.md`), 'rien\n');
+  await expect(syncPush(a, 'agent-hub: x 1', undefined, [secret])).rejects.toThrow(
+    new SyncError('Synchro de ~/.claude impossible : un secret a été détecté'),
+  );
+  expect(git(a, 'diff', '--cached', '--name-only')).toBe('');
+});
+
+test('diff demandé sans couleur, noms des fichiers lus avec -z', async () => {
+  const calls: string[][] = [];
+  const real = createGit();
+  const spy = async (args: string[]) => {
+    calls.push(args);
+    return real(args);
+  };
+  fs.writeFileSync(path.join(a, 'memoire.md'), 'note\n');
+  await syncPush(a, 'agent-hub: x 1', spy, ['sk-ant-oat01-secret-de-test']);
+  const diffs = calls.filter((c) => c.includes('diff'));
+  expect(diffs.every((c) => c.includes('--no-color'))).toBe(true);
+  expect(diffs.some((c) => c.includes('--name-only') && c.includes('-z'))).toBe(true);
+});
+
+test('opérations git sérialisées : jamais deux commandes git en même temps', async () => {
+  let actives = 0;
+  let maximum = 0;
+  const lente = async (args: string[]) => {
+    actives++;
+    maximum = Math.max(maximum, actives);
+    await new Promise((r) => setTimeout(r, 5));
+    actives--;
+    return { code: 0, stdout: args.includes('status') ? ' M x\n' : '', stderr: '' };
+  };
+  await Promise.all([syncPull('/d', lente), syncPush('/d', 'm', lente), syncPull('/d', lente), syncPush('/d', 'm', lente)]);
+  expect(maximum).toBe(1);
+});
+
+test('une opération en échec ne bloque pas la file', async () => {
+  const echec = async () => ({ code: 1, stdout: '', stderr: '' });
+  await expect(syncPull('/d', echec)).rejects.toBeInstanceOf(SyncError);
+  const ok = async (args: string[]) => ({ code: 0, stdout: '', stderr: String(args.length) });
+  await syncPull('/d', ok);
+});

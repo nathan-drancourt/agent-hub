@@ -325,7 +325,8 @@ test('claude ne reçoit qu’une liste blanche de variables d’environnement', 
       else process.env[k] = v;
     }
   }
-  const permises = ['HOME', 'PATH', 'LANG', 'LC_ALL', 'TZ', 'USER', 'LOGNAME', 'SHELL', 'CLAUDE_CODE_OAUTH_TOKEN', 'GIT_TERMINAL_PROMPT'];
+  // AGENT_HUB_SKILLS est posée par le Runner d'après la fiche, jamais héritée.
+  const permises = ['HOME', 'PATH', 'LANG', 'LC_ALL', 'TZ', 'USER', 'LOGNAME', 'SHELL', 'CLAUDE_CODE_OAUTH_TOKEN', 'GIT_TERMINAL_PROMPT', 'AGENT_HUB_SKILLS'];
   if (process.platform === 'win32') {
     permises.push('SystemRoot', 'TEMP', 'TMP', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'PATHEXT', 'ComSpec');
   }
@@ -356,13 +357,16 @@ test('fiche avec ecriture : dossier créé, variables du hook transmises, --sett
 test('variables du hook jamais héritées du processus du Hub', async () => {
   process.env.AGENT_HUB_WRITE_DIR = '/';
   process.env.AGENT_HUB_SCRIPTS = '["/bin/sh"]';
+  process.env.AGENT_HUB_SKILLS = '["gh-depot"]';
   try {
     runner.enqueue('fake', { idee: 'SCENARIO=livrable' }); await runner.idle();
   } finally {
     delete process.env.AGENT_HUB_WRITE_DIR;
     delete process.env.AGENT_HUB_SCRIPTS;
+    delete process.env.AGENT_HUB_SKILLS;
   }
   expect(lastEnv().AGENT_HUB_WRITE_DIR).toBeUndefined();
   expect(lastEnv().AGENT_HUB_SCRIPTS).toBeUndefined();
-  expect(lastArgs()).not.toContain('--settings');
+  expect(lastEnv().AGENT_HUB_SKILLS).toBe('[]');
+  expect(lastArgs()).toContain('--settings');
 });

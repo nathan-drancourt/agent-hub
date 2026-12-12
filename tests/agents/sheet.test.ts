@@ -74,3 +74,12 @@ test('fiches du dépôt : dossier d’écriture, scripts, Write et Edit laissés
     expect(fiches.get(id)!.permissions.allow).not.toContain('Edit');
   }
 });
+test.each([
+  ['racine', '/'],
+  ['dossier personnel', '~'],
+  ['dossier personnel avec /', '~/'],
+  ['dossier .claude', '~/.claude'],
+  ['segment skills', '~/.claude/skills/lk-post'],
+  ['segment skills plus haut', '/srv/skills/x'],
+])('ecriture refusée : %s', (_nom, valeur) =>
+  expect(() => parseSheet('x', `${fiche('/tmp')}\necriture: "${valeur}"`)).toThrow(/ecriture/));

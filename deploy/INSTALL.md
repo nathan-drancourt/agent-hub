@@ -408,15 +408,17 @@ rm /home/agenthub/.claude/.git/index.lock
 
 ### 5. L'écriture des agents dans `~/.claude`
 
-Claude Code protège les dossiers `.claude` : en mode `-p` il y refuse les écritures même lorsque `Write` est autorisé. Les fiches `linkedin-post` et `cv-audit` déclarent donc un dossier d'écriture (`ecriture`) et la première liste aussi les scripts de skill permis (`scripts`). Le hook `scripts/permission-hook.mjs` accorde uniquement l'écriture dans ce dossier et une commande `node <script>` par appel pour ces scripts, avec des fichiers situés dans ce dossier. Les autres scripts cités par les skills (`analyse.mjs` de `lk-audit`, `veille.mjs` de `lk-veille`) restent refusés.
+Claude Code protège les dossiers `.claude` : en mode `-p` il y refuse les écritures même lorsque `Write` est autorisé. Les fiches `linkedin-post` et `cv-audit` déclarent donc un dossier d'écriture (`ecriture`) et la première liste aussi les scripts de skill permis (`scripts`). Le hook `scripts/permission-hook.mjs` accorde uniquement l'écriture dans ce dossier et une commande `node <script>` par appel pour ces scripts, avec des fichiers situés dans ce dossier. Les fichiers écrits doivent avoir l'extension `.md`, `.txt`, `.json`, `.csv`, `.docx`, `.pdf` ou `.html`. Les fichiers et dossiers cachés, `CLAUDE.md`, `CLAUDE.local.md`, `package.json` et `node_modules` restent interdits. Les autres scripts cités par les skills (`analyse.mjs` de `lk-audit`, `veille.mjs` de `lk-veille`) restent refusés.
 
-Faites cette vérification **avant le premier vrai lancement**, sous `agenthub` et avec l'environnement du service. Elle lance le vrai `claude` avec le modèle `haiku` pour quatre tours courts sur l'abonnement.
+Le même hook verrouille aussi les outils pour toutes les fiches. Un agent ne peut charger que les skills de sa fiche (champ `skills`), et un skill qui déclare `allowed-tools` n'ouvre ni Bash ni l'écriture au-delà de ces règles. Une fiche sans `ecriture` n'a ni écriture ni Bash. Les sous-agents et les serveurs MCP sont désactivés.
+
+Faites cette vérification **avant le premier vrai lancement**, sous `agenthub` et avec l'environnement du service. Elle lance le vrai `claude` avec le modèle `haiku` pour cinq tours courts sur l'abonnement.
 
 ```bash
 ( set -a; . /etc/agent-hub/env; set +a; cd /opt/agent-hub && su agenthub -c 'npm run verifier-permissions' )
 ```
 
-Résultat attendu : quatre lignes `OK` (écriture dans le dossier autorisé, écriture refusée ailleurs sous `.claude`, script autorisé exécuté, script non listé refusé) puis `Toutes les vérifications sont OK.`
+Résultat attendu : cinq lignes `OK` (écriture dans le dossier autorisé, écriture refusée ailleurs sous `.claude`, script autorisé exécuté, script non listé refusé, commande refusée malgré un skill qui déclare `allowed-tools: Bash`) puis `Toutes les vérifications sont OK.`
 
 - `ÉCHEC : authentification de claude refusée` signifie que rien n'a été vérifié : le jeton `CLAUDE_CODE_OAUTH_TOKEN` est absent ou expiré (voir l'étape 5).
 - Une ligne `non concluant` signifie que le modèle n'a pas tenté l'action demandée : relancez la commande.

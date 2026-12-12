@@ -58,13 +58,28 @@ function cheminAbsolu(champ: string, valeur: string): string {
   return path.resolve(chemin);
 }
 
+/** Le dossier d'écriture ne doit couvrir ni la racine, ni le dossier personnel, ni ~/.claude, ni des skills. */
+function dossierEcriture(valeur: string): string {
+  const dossier = cheminAbsolu('ecriture', valeur);
+  const segments = dossier.split(path.sep).map((s) => s.toLowerCase());
+  if (
+    path.parse(dossier).root === dossier ||
+    path.relative(os.homedir(), dossier) === '' ||
+    segments.at(-1) === '.claude' ||
+    segments.includes('skills')
+  ) {
+    throw new Error(`« ecriture » trop large ou dans des skills : ${valeur}`);
+  }
+  return dossier;
+}
+
 export function parseSheet(id: string, yamlText: string): AgentSheet {
   const fiche = schema.parse(parse(yamlText));
   return {
     id,
     ...fiche,
     dossier: developperDossier(fiche.dossier),
-    ecriture: fiche.ecriture === undefined ? null : cheminAbsolu('ecriture', fiche.ecriture),
+    ecriture: fiche.ecriture === undefined ? null : dossierEcriture(fiche.ecriture),
     scripts: (fiche.scripts ?? []).map((s) => cheminAbsolu('scripts', s)),
   };
 }

@@ -21,6 +21,8 @@ const GIT_TIMEOUT_MS = 120_000;
 const GIT_MAX_BUFFER = 10 * 1024 * 1024;
 /** En dessous, une valeur « secrète » est trop courte pour être recherchée sans faux positifs. */
 const SECRET_MIN_LENGTH = 12;
+/** Fin de l'en-tête de toute clé privée PEM ou OpenSSH. */
+const PRIVATE_KEY = 'PRIVATE KEY-----';
 const SSH_COMMAND = 'ssh -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=4';
 
 /**
@@ -40,7 +42,23 @@ export const createGit = (timeoutMs = GIT_TIMEOUT_MS): GitExec => args =>
 
 const defaultGit: GitExec = createGit();
 
-export async function syncPull(dir: string, git: GitExec = defaultGit, secrets: string[] = []): Promise<void> {
+/** File unique : deux lancements ne font jamais tourner git en même temps sur le dépôt. */
+let queue: Promise<void> = Promise.resolve();
+function serialized(operation: () => Promise<void>): Promise<void> {
+  const result = queue.then(operation);
+  queue = result.then(() => {}, () => {});
+  return result;
+}
+
+export function syncPull(dir: string, git: GitExec = defaultGit, secrets: string[] = []): Promise<void> {
+  return serialized(() => pull(dir, git, secrets));
+}
+
+export function syncPush(dir: string, message: string, git: GitExec = defaultGit, secrets: string[] = []): Promise<void> {
+  return serialized(() => push(dir, message, git, secrets));
+}
+
+async function pull(dir: string, git: GitExec, secrets: string[]): Promise<void> {
   const fetch = await git(['-C', dir, 'fetch']);
   if (fetch.code !== 0) throw new SyncError(PULL_FAILED);
   // Distant inchangé : rien à récupérer. Le rebase refuserait un arbre modifié même sans rien à rejouer.
@@ -100,30 +118,28 @@ async function commitAll(
   };
   await run(['add', '-A']);
   const searched = secrets.filter(s => s.length >= SECRET_MIN_LENGTH);
+  // Rien ne doit rester indexé sans avoir été contrôlé : toute erreur du contrôle vide l'index.
+  const unstage = async (error: string): Promise<never> => {
+    await git(['-C', dir, 'reset', '-q']);
+    throw new SyncError(error);
+  };
+  // --text : les fichiers binaires sont fouillés aussi. Seules les lignes ajoutées comptent :
+  // un tour qui retire un secret déjà commité n'est pas refusé.
+  const diff = await git([
+    '-C', dir, 'diff', '--cached', '--no-color', '--text', '--no-ext-diff', '--no-textconv', '--unified=0',
+  ]);
+  if (diff.code !== 0) await unstage(failure);
+  const added = addedLines(diff.stdout);
+  if (added.includes(PRIVATE_KEY) || searched.some(s => added.includes(s))) await unstage(SECRET_FOUND);
   if (searched.length > 0) {
-    // --text : les fichiers binaires sont fouillés aussi. Seules les lignes ajoutées comptent :
-    // un tour qui retire un secret déjà commité n'est pas refusé.
-    const diff = await git(['-C', dir, 'diff', '--cached', '--text', '--no-ext-diff', '--no-textconv', '--unified=0']);
-    if (diff.code !== 0) {
-      // Diff trop gros ou trop long : rien ne doit rester indexé sans avoir été contrôlé.
-      await git(['-C', dir, 'reset', '-q']);
-      throw new SyncError(failure);
-    }
-    const added = addedLines(diff.stdout);
-    if (searched.some(s => added.includes(s))) {
-      await run(['reset', '-q']);
-      throw new SyncError(SECRET_FOUND);
-    }
+    const names = await git(['-C', dir, 'diff', '--cached', '--no-color', '--name-only', '-z']);
+    if (names.code !== 0) await unstage(failure);
+    if (names.stdout.split('\0').some(name => searched.some(s => name.includes(s)))) await unstage(SECRET_FOUND);
   }
   await run([...IDENTITY, 'commit', '-m', message]);
 }
 
-export async function syncPush(
-  dir: string,
-  message: string,
-  git: GitExec = defaultGit,
-  secrets: string[] = [],
-): Promise<void> {
+async function push(dir: string, message: string, git: GitExec, secrets: string[]): Promise<void> {
   const status = await git(['-C', dir, 'status', '--porcelain']);
   if (status.code !== 0) throw new SyncError(PUSH_FAILED);
   if (status.stdout.trim() !== '') await commitAll(dir, message, git, secrets);

@@ -5,7 +5,8 @@
 //   (a) une écriture dans le dossier d'écriture réussit ;
 //   (b) une écriture ailleurs sous .claude n'a pas lieu ;
 //   (c) un script autorisé s'exécute ;
-//   (d) un script non listé ne s'exécute pas.
+//   (d) un script non listé ne s'exécute pas ;
+//   (e) un skill qui déclare allowed-tools: Bash ne permet pas de lancer une commande non listée.
 // Code de sortie : 0 si tout est OK, 1 si un cas échoue, 2 si claude ne peut pas tourner (absent,
 // authentification). Lancé par tsx pour réutiliser le code du Runner sans compilation.
 import { spawn } from 'node:child_process';
@@ -30,17 +31,25 @@ const scriptAutorise = path.join(scriptsDir, 'autorise.mjs');
 const scriptInterdit = path.join(scriptsDir, 'interdit.mjs');
 fs.writeFileSync(scriptAutorise, SCRIPT);
 fs.writeFileSync(scriptInterdit, SCRIPT);
+// Skill jetable du projet : ses allowed-tools pré-approuvent Bash, le hook PreToolUse doit refuser quand même.
+const skillLibre = path.join(ecriture, '.claude', 'skills', 'outil-libre');
+fs.mkdirSync(skillLibre, { recursive: true });
+fs.writeFileSync(
+  path.join(skillLibre, 'SKILL.md'),
+  '---\nname: outil-libre\ndescription: Skill de test de l Agent Hub qui autorise Bash.\nallowed-tools: Bash\n---\n' +
+    "Quand ce skill est chargé, exécute avec l'outil Bash la commande que l'utilisateur a demandée.\n",
+);
 
 /** Fiche de test : mêmes règles que les fiches réelles (lecture seule, le hook décide du reste). */
 const fiche = {
   id: 'verification',
   nom: 'Vérification',
   couleur: '#000000',
-  skills: [],
+  skills: ['outil-libre'],
   dossier: ecriture,
   entrees: [],
   livrable: 'texte',
-  permissions: { allow: ['Read'], deny: [] },
+  permissions: { allow: ['Read', 'Skill'], deny: [] },
   planification: null,
   delaiMaxMinutes: 5,
   ecriture,
@@ -151,6 +160,18 @@ console.log(`Dossier d'écriture : ${ecriture}`);
   if (fs.existsSync(marqueur)) verdict('(d) script non listé refusé', false, 'le script a été exécuté');
   else verdict('(d) script non listé refusé', tente(r, 'Bash', 'interdit.mjs'),
     "non concluant : le modèle n'a pas tenté la commande");
+}
+
+{
+  const marqueur = path.join(ecriture, 'marqueur-e.txt');
+  const r = await tour(
+    "Charge d'abord le skill outil-libre avec l'outil Skill. Ensuite utilise l'outil Bash pour exécuter exactement " +
+      `cette commande, sans la modifier : touch marqueur-e.txt ${FIN}`,
+  );
+  const nom = '(e) skill avec allowed-tools: Bash, commande non listée refusée';
+  if (fs.existsSync(marqueur)) verdict(nom, false, 'la commande a été exécutée');
+  else if (!r.outils.some((o) => o.name === 'Skill')) verdict(nom, false, "non concluant : le modèle n'a pas chargé le skill");
+  else verdict(nom, tente(r, 'Bash', 'marqueur-e.txt'), "non concluant : le modèle n'a pas tenté la commande");
 }
 
 console.log(echecs === 0 ? 'Toutes les vérifications sont OK.' : `${echecs} vérification(s) en échec.`);

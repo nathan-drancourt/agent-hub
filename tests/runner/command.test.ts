@@ -38,23 +38,37 @@ test('sans marqueur : livrable', () =>
 test('prompt initial', () =>
   expect(buildInitialPrompt(lkSheet, { idee: 'Migration Proxmox' })).toBe('Utilise les skills : lk-post, lk-humain.\nTon idée : Migration Proxmox'));
 
-const REFUS = 'Read(//proc/**),Read(//etc/agent-hub/**),Edit(~/.claude/skills/**),Edit(~/.claude/CLAUDE.md),Edit(~/.claude/settings.json)';
+const REFUS = [
+  'Read(//proc/**)', 'Read(//etc/agent-hub/**)', 'Read(~/.ssh/**)', 'Read(~/.claude.json)', 'Read(~/.claude/.credentials*)',
+  'Read(//dev/**)', 'Read(//srv/work/**)',
+  'Edit(~/.claude/skills/**)', 'Edit(~/.claude/CLAUDE.md)', 'Edit(~/.claude/settings.json)',
+  'Agent', 'Task',
+].join(',');
+const MCP = ['--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}'];
 
 test('arguments complets dans l’ordre, refus globaux même si deny vide', () =>
   expect(buildClaudeArgs(sheet, null)).toEqual([
     '-p', '--output-format', 'stream-json', '--verbose', '--permission-mode', 'default',
     '--append-system-prompt', SYSTEM_APPEND,
-    '--allowedTools', 'Read,Glob,Grep,Skill',
+    '--allowedTools', 'Read,Glob,Grep,Skill(lk-post),Skill(lk-humain)',
     '--disallowedTools', REFUS,
+    ...MCP,
     '--settings', permissionSettings(),
   ]));
 test('deny de la fiche puis refus globaux, sans doublon', () => {
   const s = { ...sheet, ecriture: null, scripts: [], permissions: { allow: ['Read'], deny: ['Bash(git push origin main)', 'WebFetch', 'Read(//proc/**)'] } };
-  expect(buildClaudeArgs(s, 'id1').slice(-6)).toEqual([
+  expect(buildClaudeArgs(s, 'id1').slice(-11)).toEqual([
     '--allowedTools', 'Read', '--disallowedTools',
-    'Bash(git push origin main),WebFetch,Read(//proc/**),Read(//etc/agent-hub/**),Edit(~/.claude/skills/**),Edit(~/.claude/CLAUDE.md),Edit(~/.claude/settings.json)',
+    `Bash(git push origin main),WebFetch,${REFUS}`,
+    ...MCP,
+    '--settings', permissionSettings(),
     '--resume', 'id1',
   ]);
+});
+test('Skill nu remplacé par un Skill(<nom>) par skill de la fiche, aucun sans skills', () => {
+  expect(buildClaudeArgs({ ...sheet, skills: [] }, null)).toContain('Read,Glob,Grep');
+  const args = buildClaudeArgs({ ...sheet, skills: ['a'], permissions: { allow: ['Skill', 'Read'], deny: [] } }, null);
+  expect(args[args.indexOf('--allowedTools') + 1]).toBe('Skill(a),Read');
 });
 test('SYSTEM_APPEND exact', () =>
   expect(SYSTEM_APPEND).toBe(
@@ -73,43 +87,47 @@ test('prompt sans skills et entrées dans l’ordre de la fiche', () => {
 
 const fake = loadSheets('agents').get('fake')!;
 
-test('fiche sans ecriture : mode default forcé, ni --settings ni variables', () => {
+test('fiche sans ecriture : mode default, MCP vide et hooks quand même, seulement la liste des skills', () => {
   const args = buildClaudeArgs(fake, null);
   expect(args.slice(4, 6)).toEqual(['--permission-mode', 'default']);
-  expect(args).not.toContain('--settings');
-  expect(permissionEnv(fake)).toEqual({});
+  expect(args).toEqual(expect.arrayContaining([...MCP, '--settings', permissionSettings()]));
+  expect(permissionEnv(fake)).toEqual({ AGENT_HUB_SKILLS: '[]' });
 });
-test('variables du hook : dossier et scripts en JSON', () =>
+test('variables du hook : skills, dossier et scripts en JSON', () =>
   expect(permissionEnv(lkSheet)).toEqual({
+    AGENT_HUB_SKILLS: JSON.stringify(['lk-post', 'lk-humain']),
     AGENT_HUB_WRITE_DIR: lkSheet.ecriture,
     AGENT_HUB_SCRIPTS: JSON.stringify(lkSheet.scripts),
   }));
-test('réglages : hook PermissionRequest pour Write|Edit|Bash lançant node sur le script du dépôt', () => {
+test('réglages : PreToolUse et PermissionRequest lançant node sur le script du dépôt, commandes ! des skills coupées', () => {
   expect(PERMISSION_HOOK).toBe(path.resolve('scripts/permission-hook.mjs'));
-  const reglages = JSON.parse(permissionSettings());
-  expect(Object.keys(reglages)).toEqual(['hooks']);
-  expect(Object.keys(reglages.hooks)).toEqual(['PermissionRequest']);
-  const [groupe] = reglages.hooks.PermissionRequest;
-  expect(groupe.matcher).toBe('Write|Edit|Bash');
   const fwd = (p: string) => (process.platform === 'win32' ? p.replaceAll('\\', '/') : p);
-  expect(groupe.hooks).toEqual([{ type: 'command', command: `"${fwd(process.execPath)}" "${fwd(PERMISSION_HOOK)}"` }]);
+  const hooks = [{ type: 'command', command: `"${fwd(process.execPath)}" "${fwd(PERMISSION_HOOK)}"` }];
+  expect(JSON.parse(permissionSettings())).toEqual({
+    disableSkillShellExecution: true,
+    hooks: {
+      PreToolUse: [{ matcher: 'Bash|Write|Edit|MultiEdit|NotebookEdit|Skill', hooks }],
+      PermissionRequest: [{ matcher: 'Write|Edit|Bash', hooks }],
+    },
+  });
 });
-test('la commande du hook s’exécute par le shell et autorise une écriture dans le dossier', () => {
+test('la commande du hook s’exécute par le shell : accord pour une écriture permise, refus PreToolUse sinon', () => {
   const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'reglages-')));
   try {
     const s = { ...fake, ecriture: path.join(dir, 'data'), scripts: [] };
     fs.mkdirSync(s.ecriture);
-    const commande = JSON.parse(permissionSettings()).hooks.PermissionRequest[0].hooks[0].command;
-    const r = spawnSync(commande, {
+    const reglages = JSON.parse(permissionSettings()).hooks;
+    const lancer = (commande: string, entree: object) => spawnSync(commande, {
       shell: true,
       encoding: 'utf8',
       env: { ...process.env, ...permissionEnv(s) },
-      input: JSON.stringify({
-        hook_event_name: 'PermissionRequest', cwd: s.ecriture,
-        tool_name: 'Write', tool_input: { file_path: path.join(s.ecriture, 'x.txt'), content: 'x' },
-      }),
-    });
-    expect(r.stdout).toContain('"behavior":"allow"');
+      input: JSON.stringify({ cwd: s.ecriture, ...entree }),
+    }).stdout;
+    const ecrire = { tool_name: 'Write', tool_input: { file_path: path.join(s.ecriture, 'x.txt'), content: 'x' } };
+    expect(lancer(reglages.PermissionRequest[0].hooks[0].command, { hook_event_name: 'PermissionRequest', ...ecrire }))
+      .toContain('"behavior":"allow"');
+    expect(lancer(reglages.PreToolUse[0].hooks[0].command, { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: 'id' } }))
+      .toContain('"permissionDecision":"deny"');
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
