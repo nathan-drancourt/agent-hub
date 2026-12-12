@@ -36,7 +36,14 @@ const GLOBAL_DENY = [
   'Task',
   'WebFetch',
   'WebSearch',
+  'Monitor',
+  'PowerShell',
+  'Workflow',
+  'Artifact',
 ];
+
+/** Seuls outils chargés : un `allowed-tools` de skill ne peut pas en pré-approuver un autre (Monitor lance aussi un shell). */
+const TOOLS = 'Read,Glob,Grep,Skill,Write,Edit,Bash';
 
 /** Aucun serveur MCP : ni ceux de la configuration utilisateur ni ceux d'un projet. */
 const NO_MCP = ['--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}'];
@@ -54,6 +61,7 @@ export function buildClaudeArgs(sheet: AgentSheet, resumeSessionId: string | nul
     '--verbose',
     // Toujours explicite : un settings.json de l'utilisateur ne doit pas élargir le mode.
     '--permission-mode', 'default',
+    '--tools', TOOLS,
     '--append-system-prompt', SYSTEM_APPEND,
     '--allowedTools', allowRules(sheet).join(','),
   ];

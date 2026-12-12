@@ -22,7 +22,7 @@ export function permissionSettings(): string {
   return JSON.stringify({
     disableSkillShellExecution: true,
     hooks: {
-      PreToolUse: [{ matcher: 'Bash|Write|Edit|MultiEdit|NotebookEdit|Skill', hooks }],
+      PreToolUse: [{ matcher: 'Bash|Monitor|PowerShell|Write|Edit|MultiEdit|NotebookEdit|Skill', hooks }],
       PermissionRequest: [{ matcher: 'Write|Edit|Bash', hooks }],
     },
   });

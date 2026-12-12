@@ -42,13 +42,13 @@ const REFUS = [
   'Read(//proc/**)', 'Read(//etc/agent-hub/**)', 'Read(~/.ssh/**)', 'Read(~/.claude.json)', 'Read(~/.claude/.credentials*)',
   'Read(//dev/**)', 'Read(//srv/work/**)',
   'Edit(~/.claude/skills/**)', 'Edit(~/.claude/CLAUDE.md)', 'Edit(~/.claude/settings.json)',
-  'Agent', 'Task', 'WebFetch', 'WebSearch',
+  'Agent', 'Task', 'WebFetch', 'WebSearch', 'Monitor', 'PowerShell', 'Workflow', 'Artifact',
 ].join(',');
 const MCP = ['--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}'];
 
 test('arguments complets dans l’ordre, refus globaux même si deny vide', () =>
   expect(buildClaudeArgs(sheet, null)).toEqual([
-    '-p', '--output-format', 'stream-json', '--verbose', '--permission-mode', 'default',
+    '-p', '--output-format', 'stream-json', '--verbose', '--permission-mode', 'default', '--tools', 'Read,Glob,Grep,Skill,Write,Edit,Bash',
     '--append-system-prompt', SYSTEM_APPEND,
     '--allowedTools', 'Read,Glob,Grep,Skill(lk-post),Skill(lk-humain)',
     '--disallowedTools', REFUS,
@@ -106,7 +106,7 @@ test('réglages : PreToolUse et PermissionRequest lançant node sur le script du
   expect(JSON.parse(permissionSettings())).toEqual({
     disableSkillShellExecution: true,
     hooks: {
-      PreToolUse: [{ matcher: 'Bash|Write|Edit|MultiEdit|NotebookEdit|Skill', hooks }],
+      PreToolUse: [{ matcher: 'Bash|Monitor|PowerShell|Write|Edit|MultiEdit|NotebookEdit|Skill', hooks }],
       PermissionRequest: [{ matcher: 'Write|Edit|Bash', hooks }],
     },
   });
