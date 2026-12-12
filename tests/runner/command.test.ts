@@ -1,6 +1,11 @@
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { expect, test } from 'vitest';
 import { loadSheets } from '../../src/agents/sheet.js';
 import { buildClaudeArgs, buildInitialPrompt, parseOutcome, SYSTEM_APPEND } from '../../src/runner/command.js';
+import { PERMISSION_HOOK, permissionEnv, permissionSettings } from '../../src/runner/permissions.js';
 
 const lkSheet = loadSheets('agents').get('linkedin-post')!;
 const sheet = lkSheet;
@@ -37,13 +42,14 @@ const REFUS = 'Read(//proc/**),Read(//etc/agent-hub/**),Edit(~/.claude/skills/**
 
 test('arguments complets dans l’ordre, refus globaux même si deny vide', () =>
   expect(buildClaudeArgs(sheet, null)).toEqual([
-    '-p', '--output-format', 'stream-json', '--verbose',
+    '-p', '--output-format', 'stream-json', '--verbose', '--permission-mode', 'default',
     '--append-system-prompt', SYSTEM_APPEND,
-    '--allowedTools', 'Read,Write,Edit,Glob,Grep,Skill',
+    '--allowedTools', 'Read,Glob,Grep,Skill',
     '--disallowedTools', REFUS,
+    '--settings', permissionSettings(),
   ]));
 test('deny de la fiche puis refus globaux, sans doublon', () => {
-  const s = { ...sheet, permissions: { allow: ['Read'], deny: ['Bash(git push origin main)', 'WebFetch', 'Read(//proc/**)'] } };
+  const s = { ...sheet, ecriture: null, scripts: [], permissions: { allow: ['Read'], deny: ['Bash(git push origin main)', 'WebFetch', 'Read(//proc/**)'] } };
   expect(buildClaudeArgs(s, 'id1').slice(-6)).toEqual([
     '--allowedTools', 'Read', '--disallowedTools',
     'Bash(git push origin main),WebFetch,Read(//proc/**),Read(//etc/agent-hub/**),Edit(~/.claude/skills/**),Edit(~/.claude/CLAUDE.md),Edit(~/.claude/settings.json)',
@@ -55,11 +61,56 @@ test('SYSTEM_APPEND exact', () =>
     "Tu travailles sans interface : personne ne peut te répondre pendant ton tour.\n" +
     "Si tu as besoin d'une décision de l'utilisateur, termine ton message par une ligne <<QUESTION>> suivie de ta question, puis arrête-toi.\n" +
     "Quand le travail est fini, termine par une ligne <<LIVRABLE>> suivie du livrable complet, prêt à être copié.\n" +
-    'Tu ne pousses jamais sur la branche main.',
+    'Tu ne pousses jamais sur la branche main.\n' +
+    "Pour lancer le script d'un skill, exécute une seule commande à la fois de la forme node <chemin absolu du script> … depuis ton dossier de travail et ne lui donne que des fichiers de ce dossier.",
   ));
 test('marqueur reconnu seulement en début de ligne', () =>
   expect(parseOutcome('Je mets <<QUESTION>> ici\n<<LIVRABLE>> Le post\nsuite')).toEqual({ kind: 'deliverable', text: 'Le post\nsuite' }));
 test('prompt sans skills et entrées dans l’ordre de la fiche', () => {
   const s = { ...sheet, skills: [] };
   expect(buildInitialPrompt(s, { format: 'post', idee: 'A' })).toBe('Ton idée : A\nFormat : post');
+});
+
+const fake = loadSheets('agents').get('fake')!;
+
+test('fiche sans ecriture : mode default forcé, ni --settings ni variables', () => {
+  const args = buildClaudeArgs(fake, null);
+  expect(args.slice(4, 6)).toEqual(['--permission-mode', 'default']);
+  expect(args).not.toContain('--settings');
+  expect(permissionEnv(fake)).toEqual({});
+});
+test('variables du hook : dossier et scripts en JSON', () =>
+  expect(permissionEnv(lkSheet)).toEqual({
+    AGENT_HUB_WRITE_DIR: lkSheet.ecriture,
+    AGENT_HUB_SCRIPTS: JSON.stringify(lkSheet.scripts),
+  }));
+test('réglages : hook PermissionRequest pour Write|Edit|Bash lançant node sur le script du dépôt', () => {
+  expect(PERMISSION_HOOK).toBe(path.resolve('scripts/permission-hook.mjs'));
+  const reglages = JSON.parse(permissionSettings());
+  expect(Object.keys(reglages)).toEqual(['hooks']);
+  expect(Object.keys(reglages.hooks)).toEqual(['PermissionRequest']);
+  const [groupe] = reglages.hooks.PermissionRequest;
+  expect(groupe.matcher).toBe('Write|Edit|Bash');
+  const fwd = (p: string) => (process.platform === 'win32' ? p.replaceAll('\\', '/') : p);
+  expect(groupe.hooks).toEqual([{ type: 'command', command: `"${fwd(process.execPath)}" "${fwd(PERMISSION_HOOK)}"` }]);
+});
+test('la commande du hook s’exécute par le shell et autorise une écriture dans le dossier', () => {
+  const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'reglages-')));
+  try {
+    const s = { ...fake, ecriture: path.join(dir, 'data'), scripts: [] };
+    fs.mkdirSync(s.ecriture);
+    const commande = JSON.parse(permissionSettings()).hooks.PermissionRequest[0].hooks[0].command;
+    const r = spawnSync(commande, {
+      shell: true,
+      encoding: 'utf8',
+      env: { ...process.env, ...permissionEnv(s) },
+      input: JSON.stringify({
+        hook_event_name: 'PermissionRequest', cwd: s.ecriture,
+        tool_name: 'Write', tool_input: { file_path: path.join(s.ecriture, 'x.txt'), content: 'x' },
+      }),
+    });
+    expect(r.stdout).toContain('"behavior":"allow"');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

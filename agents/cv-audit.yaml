@@ -7,4 +7,6 @@ entrees:
   - { cle: offre, libelle: "Offre visée", type: texte }
 livrable: fichier
 permissions:
-  allow: [Read, Write, Edit, Glob, Grep, Skill]
+  allow: [Read, Glob, Grep, Skill]
+# Write et Edit sont décidés par scripts/permission-hook.mjs.
+ecriture: ~/.claude/cv

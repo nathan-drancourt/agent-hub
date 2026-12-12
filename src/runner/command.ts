@@ -1,4 +1,5 @@
 import type { AgentSheet } from '../agents/sheet.js';
+import { permissionSettings } from './permissions.js';
 
 export type Outcome = { kind: 'question' | 'deliverable'; text: string };
 
@@ -7,6 +8,7 @@ export const SYSTEM_APPEND = [
   "Si tu as besoin d'une décision de l'utilisateur, termine ton message par une ligne <<QUESTION>> suivie de ta question, puis arrête-toi.",
   'Quand le travail est fini, termine par une ligne <<LIVRABLE>> suivie du livrable complet, prêt à être copié.',
   'Tu ne pousses jamais sur la branche main.',
+  "Pour lancer le script d'un skill, exécute une seule commande à la fois de la forme node <chemin absolu du script> … depuis ton dossier de travail et ne lui donne que des fichiers de ce dossier.",
 ].join('\n');
 
 export function buildInitialPrompt(sheet: AgentSheet, input: Record<string, string>): string {
@@ -34,10 +36,14 @@ export function buildClaudeArgs(sheet: AgentSheet, resumeSessionId: string | nul
     '-p',
     '--output-format', 'stream-json',
     '--verbose',
+    // Toujours explicite : un settings.json de l'utilisateur ne doit pas élargir le mode.
+    '--permission-mode', 'default',
     '--append-system-prompt', SYSTEM_APPEND,
     '--allowedTools', sheet.permissions.allow.join(','),
   ];
   args.push('--disallowedTools', [...new Set([...sheet.permissions.deny, ...GLOBAL_DENY])].join(','));
+  // Les dossiers .claude sont protégés en mode -p : le hook seul autorise l'écriture dans `ecriture`.
+  if (sheet.ecriture !== null) args.push('--settings', permissionSettings());
   if (resumeSessionId !== null) args.push('--resume', resumeSessionId);
   return args;
 }

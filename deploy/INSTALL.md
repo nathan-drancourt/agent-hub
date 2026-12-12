@@ -141,6 +141,8 @@ Contenu (tout est ignoré sauf ce qui est explicitement partagé) :
 **/node_modules/
 ```
 
+Le dépôt ne doit jamais synchroniser `settings.json` ni `settings.local.json` (le `.gitignore` ci-dessus les exclut). Le Hub impose `--permission-mode default` et son propre hook de permission, mais des règles ou des hooks ajoutés dans un `settings.json` synchronisé s'appliqueraient à tous les agents.
+
 Initialisez ensuite le dépôt. Cette commande ne détruit rien sur un dépôt existant.
 
 ```powershell
@@ -159,12 +161,12 @@ Indexez les fichiers puis affichez la liste.
 ```powershell
 git add -A
 git ls-files
-git ls-files skills/lk-post skills/lk-humain skills/cv-audit
+git ls-files skills/lk-post skills/lk-humain skills/lk-plan skills/lk-voix skills/lk-idees skills/lk-veille skills/lk-audit skills/cv-audit
 ```
 
 **Lisez toute la liste avant de continuer.** Si un identifiant, un jeton, un secret ou un fichier personnel que vous ne voulez pas envoyer y apparaît, arrêtez-vous : ni commit ni push. Retirez-le avec `git rm --cached <fichier>`, ajoutez-le au `.gitignore` puis relisez la liste. Relisez aussi le contenu des skills. Les dossiers `linkedin/` et `cv/` partent sur GitHub avec tout ce qu'ils contiennent.
 
-Les fiches fournies utilisent les skills `lk-post`, `lk-humain` et `cv-audit`. La dernière commande doit lister leurs fichiers (au moins un `SKILL.md` pour chacun). Un skill absent de `skills/` doit y être copié. Un skill qui est un lien ou qui possède son propre dossier `.git` arrive vide sur le LXC : la liste ne montre alors aucun de ses fichiers ou une seule ligne `skills/<nom>`. Dans ce cas remplacez le lien par une vraie copie (ou déplacez le dossier `.git` du skill ailleurs), lancez `git rm -r --cached skills/<nom>` si une ligne apparaissait puis `git add -A` et vérifiez à nouveau.
+Les fiches fournies utilisent les skills `lk-post`, `lk-humain`, `lk-plan` et `cv-audit`. Les instructions de `lk-post` et `lk-plan` renvoient aussi à `lk-voix`, `lk-idees`, `lk-veille` et `lk-audit`. La dernière commande doit lister les fichiers de ces huit skills (au moins un `SKILL.md` pour chacun, ainsi que `humaniser.mjs`, `detecter.mjs`, `format.mjs`, `lib.mjs` et `lexique.json` pour `lk-humain` et `creneau.mjs` pour `lk-plan`). Un skill absent de `skills/` doit y être copié. Un skill qui est un lien ou qui possède son propre dossier `.git` arrive vide sur le LXC : la liste ne montre alors aucun de ses fichiers ou une seule ligne `skills/<nom>`. Dans ce cas remplacez le lien par une vraie copie (ou déplacez le dossier `.git` du skill ailleurs), lancez `git rm -r --cached skills/<nom>` si une ligne apparaissait puis `git add -A` et vérifiez à nouveau.
 
 Une fois la liste validée, créez sur GitHub un dépôt **privé** et vide (sans README) puis poussez.
 
@@ -404,9 +406,23 @@ Si cette commande n'affiche rien, supprimez le verrou resté en place.
 rm /home/agenthub/.claude/.git/index.lock
 ```
 
-### 5. L'écriture dans `~/.claude`
+### 5. L'écriture des agents dans `~/.claude`
 
-Claude Code peut protéger les dossiers `.claude` contre l'écriture même lorsque `Write` est autorisé. Si les événements d'un lancement montrent un refus d'écriture sous `~/.claude`, les permissions ou l'emplacement des dossiers de travail des agents sont à revoir.
+Claude Code protège les dossiers `.claude` : en mode `-p` il y refuse les écritures même lorsque `Write` est autorisé. Les fiches `linkedin-post` et `cv-audit` déclarent donc un dossier d'écriture (`ecriture`) et la première liste aussi les scripts de skill permis (`scripts`). Le hook `scripts/permission-hook.mjs` accorde uniquement l'écriture dans ce dossier et une commande `node <script>` par appel pour ces scripts, avec des fichiers situés dans ce dossier. Les autres scripts cités par les skills (`analyse.mjs` de `lk-audit`, `veille.mjs` de `lk-veille`) restent refusés.
+
+Faites cette vérification **avant le premier vrai lancement**, sous `agenthub` et avec l'environnement du service. Elle lance le vrai `claude` avec le modèle `haiku` pour quatre tours courts sur l'abonnement.
+
+```bash
+( set -a; . /etc/agent-hub/env; set +a; cd /opt/agent-hub && su agenthub -c 'npm run verifier-permissions' )
+```
+
+Résultat attendu : quatre lignes `OK` (écriture dans le dossier autorisé, écriture refusée ailleurs sous `.claude`, script autorisé exécuté, script non listé refusé) puis `Toutes les vérifications sont OK.`
+
+- `ÉCHEC : authentification de claude refusée` signifie que rien n'a été vérifié : le jeton `CLAUDE_CODE_OAUTH_TOKEN` est absent ou expiré (voir l'étape 5).
+- Une ligne `non concluant` signifie que le modèle n'a pas tenté l'action demandée : relancez la commande.
+- Tout autre `ÉCHEC` doit être compris avant de lancer les agents. Le dossier de test est conservé et son chemin est affiché.
+
+Relancez cette vérification après chaque mise à jour de Claude Code.
 
 ### Appliquer une correction
 
@@ -458,7 +474,7 @@ Résultats attendus :
 - la réponse de `GET /api/runs/<id>` contient les événements du tour ;
 - le dépôt `~/.claude` contient un commit `agent-hub: linkedin-post <id>`, visible aussi sur GitHub.
 
-Le commit n'existe que si le tour a modifié un fichier. S'il n'y en a pas, demandez dans l'idée d'enregistrer le brouillon dans le dossier de travail puis voyez le point 5 ci-dessus.
+Le commit n'existe que si le tour a modifié un fichier. S'il n'y en a pas, demandez dans l'idée d'enregistrer le brouillon dans le dossier de travail. Si l'écriture est refusée, relancez la vérification du point 5 ci-dessus.
 
 ### Isolement
 

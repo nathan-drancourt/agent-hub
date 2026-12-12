@@ -5,7 +5,8 @@
   "scripts": {
     "test": "vitest run",
     "dev": "tsx watch src/main.ts",
-    "build": "tsc"
+    "build": "tsc",
+    "verifier-permissions": "tsx scripts/verifier-permissions.mjs"
   },
   "keywords": [],
   "author": "",

@@ -7,4 +7,11 @@ entrees:
   - { cle: format, libelle: "Format", type: choix, options: [post, carrousel] }
 livrable: texte
 permissions:
-  allow: [Read, Write, Edit, Glob, Grep, Skill]
+  allow: [Read, Glob, Grep, Skill]
+# Write, Edit et les scripts sont décidés par scripts/permission-hook.mjs.
+ecriture: ~/.claude/linkedin
+scripts:
+  - ~/.claude/skills/lk-humain/humaniser.mjs
+  - ~/.claude/skills/lk-humain/detecter.mjs
+  - ~/.claude/skills/lk-humain/format.mjs
+  - ~/.claude/skills/lk-plan/creneau.mjs

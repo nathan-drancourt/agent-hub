@@ -41,3 +41,36 @@ test.each([
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('sans ecriture ni scripts : champs nuls ou vides', () =>
+  expect(parseSheet('x', fiche('/tmp'))).toMatchObject({ ecriture: null, scripts: [] }));
+test('ecriture et scripts développés depuis ~', () => {
+  const s = parseSheet('x', `${fiche('/tmp')}\necriture: ~/.claude/linkedin\nscripts: [~/.claude/skills/lk-humain/format.mjs, /opt/s.mjs]`);
+  expect(s.ecriture).toBe(path.join(os.homedir(), '.claude/linkedin'));
+  expect(s.scripts).toEqual([path.join(os.homedir(), '.claude/skills/lk-humain/format.mjs'), path.resolve('/opt/s.mjs')]);
+});
+test('scripts sans ecriture refusé', () =>
+  expect(() => parseSheet('x', `${fiche('/tmp')}\nscripts: [/opt/s.mjs]`)).toThrow(/ecriture/));
+test.each([['ecriture: relatif'], ['ecriture: /tmp\nscripts: [relatif.mjs]'], ['ecriture: ""']])(
+  'chemin relatif ou vide refusé : %s',
+  (ajout) => expect(() => parseSheet('x', `${fiche('/tmp')}\n${ajout}`)).toThrow(),
+);
+test('fiches du dépôt : dossier d’écriture, scripts, Write et Edit laissés au hook', () => {
+  const fiches = loadSheets('agents');
+  const skills = path.join(os.homedir(), '.claude', 'skills');
+  expect(fiches.get('linkedin-post')).toMatchObject({
+    ecriture: path.join(os.homedir(), '.claude', 'linkedin'),
+    scripts: [
+      path.join(skills, 'lk-humain', 'humaniser.mjs'),
+      path.join(skills, 'lk-humain', 'detecter.mjs'),
+      path.join(skills, 'lk-humain', 'format.mjs'),
+      path.join(skills, 'lk-plan', 'creneau.mjs'),
+    ],
+  });
+  expect(fiches.get('cv-audit')).toMatchObject({ ecriture: path.join(os.homedir(), '.claude', 'cv'), scripts: [] });
+  expect(fiches.get('fake')).toMatchObject({ ecriture: null, scripts: [] });
+  for (const id of ['linkedin-post', 'cv-audit']) {
+    expect(fiches.get(id)!.permissions.allow).not.toContain('Write');
+    expect(fiches.get(id)!.permissions.allow).not.toContain('Edit');
+  }
+});

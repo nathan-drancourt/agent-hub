@@ -13,6 +13,10 @@ export type AgentSheet = {
   entrees: { cle: string; libelle: string; type: 'texte' | 'choix' | 'fichier'; options?: string[] }[];
   livrable: 'texte' | 'fichier' | 'deploiement';
   permissions: { allow: string[]; deny: string[] };
+  /** Seul dossier où le hook de permission autorise Write, Edit et les arguments des scripts. */
+  ecriture: string | null;
+  /** Scripts que l'agent peut lancer par `node <script>` (exige `ecriture`). */
+  scripts: string[];
   planification: string | null;
   delaiMaxMinutes: number;
 };
@@ -37,14 +41,32 @@ const schema = z.strictObject({
   }),
   planification: z.string().nullable().default(null),
   delaiMaxMinutes: z.number().int().positive().default(30),
+  ecriture: z.string().min(1).optional(),
+  scripts: z.array(z.string().min(1)).optional(),
+}).refine((f) => f.scripts === undefined || f.ecriture !== undefined, {
+  message: '`scripts` exige `ecriture`',
+  path: ['scripts'],
 });
 
 const developperDossier = (dossier: string): string =>
   dossier === '~' || dossier.startsWith('~/') ? path.join(os.homedir(), dossier.slice(1)) : dossier;
 
+/** Chemin absolu obligatoire après développement de `~` : le hook le compare tel quel. */
+function cheminAbsolu(champ: string, valeur: string): string {
+  const chemin = developperDossier(valeur);
+  if (!path.isAbsolute(chemin)) throw new Error(`« ${champ} » doit être un chemin absolu ou commencer par ~/ : ${valeur}`);
+  return path.resolve(chemin);
+}
+
 export function parseSheet(id: string, yamlText: string): AgentSheet {
   const fiche = schema.parse(parse(yamlText));
-  return { id, ...fiche, dossier: developperDossier(fiche.dossier) };
+  return {
+    id,
+    ...fiche,
+    dossier: developperDossier(fiche.dossier),
+    ecriture: fiche.ecriture === undefined ? null : cheminAbsolu('ecriture', fiche.ecriture),
+    scripts: (fiche.scripts ?? []).map((s) => cheminAbsolu('scripts', s)),
+  };
 }
 
 export function loadSheets(dir: string): Map<string, AgentSheet> {

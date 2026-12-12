@@ -341,3 +341,28 @@ test('après stop(), tick ne lance plus rien', async () => {
   expect(spawnCount()).toBe(0);
   expect(repo.get(r.id)!.state).toBe('queued');
 });
+
+test('fiche avec ecriture : dossier créé, variables du hook transmises, --settings présent', async () => {
+  const ecriture = path.join(config.workRoot, 'claude', 'agentdata');
+  const scripts = [path.join(config.workRoot, 'a.mjs')];
+  sheets.set('ecrit', { ...sheets.get('fake')!, id: 'ecrit', ecriture, scripts });
+  runner.enqueue('ecrit', { idee: 'SCENARIO=livrable' }); await runner.idle();
+  expect(fs.statSync(ecriture).isDirectory()).toBe(true);
+  expect(lastEnv()).toMatchObject({ AGENT_HUB_WRITE_DIR: ecriture, AGENT_HUB_SCRIPTS: JSON.stringify(scripts) });
+  expect(lastArgs()).toContain('--settings');
+  expect(lastArgs()).toEqual(expect.arrayContaining(['--permission-mode', 'default']));
+});
+
+test('variables du hook jamais héritées du processus du Hub', async () => {
+  process.env.AGENT_HUB_WRITE_DIR = '/';
+  process.env.AGENT_HUB_SCRIPTS = '["/bin/sh"]';
+  try {
+    runner.enqueue('fake', { idee: 'SCENARIO=livrable' }); await runner.idle();
+  } finally {
+    delete process.env.AGENT_HUB_WRITE_DIR;
+    delete process.env.AGENT_HUB_SCRIPTS;
+  }
+  expect(lastEnv().AGENT_HUB_WRITE_DIR).toBeUndefined();
+  expect(lastEnv().AGENT_HUB_SCRIPTS).toBeUndefined();
+  expect(lastArgs()).not.toContain('--settings');
+});

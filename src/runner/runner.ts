@@ -5,6 +5,7 @@ import type { AgentSheet } from '../agents/sheet.js';
 import type { Config } from '../config.js';
 import type { Run, RunRepo } from '../runs/repo.js';
 import { buildClaudeArgs, buildInitialPrompt, parseOutcome } from './command.js';
+import { permissionEnv } from './permissions.js';
 import { StreamAccumulator } from './stream.js';
 
 export type Spawner = (
@@ -42,12 +43,16 @@ const CHILD_ENV = [
     : []),
 ];
 
-function childEnv(): NodeJS.ProcessEnv {
+/**
+ * Environnement de claude : liste blanche, plus la configuration du hook de permission propre à la
+ * fiche (jamais héritée du processus du Hub).
+ */
+export function childEnv(sheet: AgentSheet): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   for (const name of CHILD_ENV) {
     if (process.env[name] !== undefined) env[name] = process.env[name];
   }
-  return env;
+  return { ...env, ...permissionEnv(sheet) };
 }
 
 const NO_HOOKS: Hooks = { beforeRun: async () => {}, afterRun: async () => {} };
@@ -207,11 +212,12 @@ export class Runner {
 
     const run = this.repo.apply(queued.id, 'start');
     const cwd = sheet.livrable === 'deploiement' ? path.join(this.config.workRoot, run.agentId, run.id) : sheet.dossier;
-    const env = childEnv();
+    const env = childEnv(sheet);
 
     let child: ChildProcessWithoutNullStreams;
     try {
       if (sheet.livrable === 'deploiement') fs.mkdirSync(cwd, { recursive: true });
+      if (sheet.ecriture !== null) fs.mkdirSync(sheet.ecriture, { recursive: true });
       child = this.spawn(this.config.claudeBin, buildClaudeArgs(sheet, run.sessionId), { cwd, env });
     } catch (err) {
       slot.settled = true;
