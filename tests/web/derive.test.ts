@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import type { RunState } from '../../src/runs/state.js';
-import { eventLine, excerpt, quotaBanner, roomState, todo } from '../../web/src/derive.js';
+import { agentRuns, eventLine, excerpt, quotaBanner, requestSummary, roomState, stateLabel, todo } from '../../web/src/derive.js';
 import { agent, ev, run } from './fabriques.js';
 
 test('pièce : question > travaille > pret > erreur > pause > file > planifie > repos', () => {
@@ -95,4 +95,44 @@ test('extrait d’une carte : question entre guillemets, erreur, et au plus 200 
   const long = excerpt(run('d', { state: 'delivered', outcomeText: 'a'.repeat(5000) }));
   expect(long).toBe(`${'a'.repeat(199)}…`);
   expect(excerpt(run('q', { state: 'waiting_user', outcomeText: 'a'.repeat(5000) }))).toBe(`« ${'a'.repeat(199)}… »`);
+});
+
+test('fil : les marqueurs de fin de tour se lisent en clair', () => {
+  const ligne = (text: string) => eventLine(ev(1, 'text', { text }));
+  expect(ligne('<<LIVRABLE>>\nPost final')).toBe('Livrable rédigé');
+  expect(ligne('<<QUESTION>>\nInfra ou support ?')).toBe('Question posée');
+  expect(ligne('Je réfléchis\n<<QUESTION>>\nInfra ou support ?')).toBe('Je réfléchis');
+});
+
+test('état d’un lancement : en clair, avec la durée du tour en cours', () => {
+  const minute = 60_000;
+  // La durée part du dernier démarrage : une retouche des jours plus tard repart de zéro.
+  const journal = [
+    { ...ev(1, 'init'), ts: 0 },
+    { ...ev(2, 'init'), ts: 10 * minute },
+  ];
+  expect(stateLabel(run('r'), journal, 12 * minute + 5_000)).toBe('En cours · 2 min');
+  expect(stateLabel(run('r'), journal, 10 * minute + 30_000)).toBe('En cours');
+  expect(stateLabel(run('r'), [], 99 * minute)).toBe('En cours');
+  expect(stateLabel(run('r', { state: 'cancelled' }), journal, 99 * minute)).toBe('Annulé');
+  expect(stateLabel(run('r', { state: 'delivered' }), journal, 99 * minute)).toBe('Livrable prêt');
+});
+
+test('historique d’un agent : ses lancements seulement, le plus récent d’abord', () => {
+  const runs = [run('a', { createdAt: 1 }), run('autre', { createdAt: 5, agentId: 'x' }), run('b', { createdAt: 3 })];
+  expect(agentRuns('fake', runs).map((r) => r.id)).toEqual(['b', 'a']);
+});
+
+test('demande : le texte saisi et le seul nom des pièces jointes', () => {
+  const fiche = agent('fake', {
+    entrees: [
+      { cle: 'piece', libelle: 'Pièce', type: 'fichier' },
+      { cle: 'format', libelle: 'Format', type: 'choix', options: ['court'] },
+      { cle: 'idee', libelle: 'Idée', type: 'texte' },
+    ],
+  });
+  const r = run('r', { input: { piece: '/srv/uploads/123/note.txt', format: 'court', idee: 'Migration Proxmox' } });
+  expect(requestSummary(r, fiche)).toEqual({ text: 'Migration Proxmox', files: ['note.txt'] });
+  // Sans la fiche (agent retiré), rien n'est deviné : un chemin du serveur pourrait s'afficher.
+  expect(requestSummary(r, undefined)).toEqual({ text: '', files: [] });
 });

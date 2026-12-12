@@ -1,0 +1,11 @@
+# Fiche de démonstration d'un agent qui livre des fichiers.
+nom: Agent documents
+couleur: "#39c5cf"
+skills: []
+dossier: __TMP__/travail
+entrees:
+  - { cle: idee, libelle: "Ton sujet", type: texte }
+livrable: fichier
+permissions:
+  allow: [Read]
+ecriture: __TMP__/ecriture

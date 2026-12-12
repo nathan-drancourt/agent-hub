@@ -1,8 +1,9 @@
-import { useEffect, useState, type CSSProperties, type MouseEvent } from 'react';
+import { useState, type CSSProperties, type MouseEvent } from 'react';
 import type { AgentView } from '../../../src/hub/server.js';
 import type { Run } from '../../../src/runs/repo.js';
 import { api } from '../api.js';
 import { excerpt, todo } from '../derive.js';
+import { useSettling } from './useSettling.js';
 
 const KINDS = {
   waiting_user: { tone: 'question', label: 'question' },
@@ -11,24 +12,6 @@ const KINDS = {
 } as const;
 
 type Kind = keyof typeof KINDS;
-
-/** Durée pendant laquelle la bande ignore les appuis après un changement de ses cartes. */
-const SETTLE_MS = 500;
-
-/**
- * Vrai juste après un changement de la liste : une carte vient de prendre la place d'une autre sous le doigt, et le
- * second appui d'un double appui validerait un livrable jamais vu.
- */
-function useSettling(key: string): boolean {
-  const [settled, setSettled] = useState({ key, done: false });
-  // Recalé pendant le rendu : aucune image où les nouvelles cartes seraient déjà actives.
-  if (settled.key !== key) setSettled({ key, done: false });
-  useEffect(() => {
-    const timer = setTimeout(() => setSettled({ key, done: true }), SETTLE_MS);
-    return () => clearTimeout(timer);
-  }, [key]);
-  return settled.key !== key || !settled.done;
-}
 
 /** Action directe sur la carte ; la carte disparaît quand le Hub annonce le nouvel état. */
 function ActionButton({

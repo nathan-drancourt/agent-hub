@@ -21,6 +21,9 @@ export function createHub(api: Pick<Api, 'agents' | 'runs' | 'run'>, openSocket:
   const listeners = new Set<() => void>();
   /** Journaux dont l'historique n'est pas sûr d'être complet : à redemander depuis le début. */
   const partial = new Set<string>();
+  /** Nombre de fermetures de chaque journal : une réponse demandée avant la dernière est périmée. */
+  const closings = new Map<string, number>();
+  const closingsOf = (runId: string): number => closings.get(runId) ?? 0;
   let socket: Socket | null = null;
   /** `socket` une fois ouverte, donc abonnée aux événements ; null pendant la connexion ou hors connexion. */
   let subscribed: Socket | null = null;
@@ -56,11 +59,16 @@ export function createHub(api: Pick<Api, 'agents' | 'runs' | 'run'>, openSocket:
     // Marqués avant toute attente : tant que le rattrapage n'a pas abouti, des événements en direct peuvent
     // s'ajouter après le trou et le dernier id ne suffit plus, y compris pour une resynchronisation concurrente.
     for (const [id] of journals) partial.add(id);
+    const before = new Map(journals.map(([id]) => [id, closingsOf(id)]));
+    const closed = (id: string) => closingsOf(id) !== before.get(id);
     try {
-      await resync(api, { ...state, events: Object.fromEntries(journals) }, dispatch);
+      await resync(api, { ...state, events: Object.fromEntries(journals) }, (action) => {
+        if (action.type === 'events' && closed(action.runId)) return;
+        dispatch(action);
+      });
       // Socket remplacée entre-temps : c'est à la resynchronisation suivante de conclure.
       if (socket !== current) return;
-      for (const [id] of journals) partial.delete(id);
+      for (const [id] of journals) if (!closed(id)) partial.delete(id);
       delay = MIN_DELAY_MS;
     } catch {
       if (socket === current) retry();
@@ -120,9 +128,11 @@ export function createHub(api: Pick<Api, 'agents' | 'runs' | 'run'>, openSocket:
       partial.add(runId);
       dispatch({ type: 'events', runId, events: [] });
       const atRequest = subscribed;
+      const asked = closingsOf(runId);
       api.run(runId).then(
         ({ run, events }) => {
           dispatch({ type: 'run', run });
+          if (closingsOf(runId) !== asked) return;
           dispatch({ type: 'events', runId, events });
           // L'historique ne rejoint le direct que si la même socket était déjà ouverte à la demande ; sinon des
           // événements ont pu passer entre les deux, et seul un rattrapage lèvera la marque.
@@ -132,6 +142,12 @@ export function createHub(api: Pick<Api, 'agents' | 'runs' | 'run'>, openSocket:
           if (!isClientError(err) && socket) retry();
         },
       );
+    },
+    /** Referme un journal en quittant son écran : plus de direct ni de rattrapage pour lui. */
+    closeEvents(runId: string): void {
+      closings.set(runId, closingsOf(runId) + 1);
+      partial.delete(runId);
+      dispatch({ type: 'close', runId });
     },
   };
 }

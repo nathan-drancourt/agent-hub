@@ -1,29 +1,8 @@
-import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import type { Run } from '../src/runs/repo.js';
+import { lancer, viderLeBureau } from './outils.js';
 
-const TERMINE = new Set(['validated', 'rejected', 'cancelled']);
-
-/** Chaque test part d'un bureau vide. */
-test.beforeEach(async ({ request }) => {
-  const runs = (await (await request.get('/api/runs')).json()) as Run[];
-  for (const run of runs.filter((r) => !TERMINE.has(r.state))) {
-    const res = await request.post(`/api/runs/${run.id}/${run.state === 'delivered' ? 'reject' : 'cancel'}`);
-    expect(res.ok()).toBe(true);
-  }
-});
-
-async function lancer(request: APIRequestContext, idee: string): Promise<Run> {
-  const upload = await request.post('/api/files?name=note.txt', {
-    headers: { 'content-type': 'application/octet-stream' },
-    data: Buffer.from('note de démonstration'),
-  });
-  const { id } = (await upload.json()) as { id: string };
-  const res = await request.post('/api/runs', {
-    data: { agentId: 'factice', input: { idee, format: 'court', piece: id } },
-  });
-  expect(res.status()).toBe(201);
-  return (await res.json()) as Run;
-}
+test.beforeEach(({ request }) => viderLeBureau(request));
 
 const piece = (page: Page) => page.getByRole('link', { name: /^Agent factice,/ });
 const carte = (page: Page, texte: string) =>

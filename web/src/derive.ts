@@ -46,7 +46,7 @@ export function excerpt(run: Run): string {
 
 const asText = (value: unknown): string => (typeof value === 'string' ? value : '');
 
-const basename = (file: string): string => file.split(/[\\/]/).at(-1)!;
+export const basename = (file: string): string => file.split(/[\\/]/).at(-1)!;
 
 function toolLine(name: string, input: Record<string, unknown>): string {
   const file = asText(input.file_path);
@@ -73,6 +73,9 @@ export function eventLine({ kind, payload }: Ev): string | null {
     case 'text': {
       const first = asText(payload.text).trim().split('\n')[0]!.trim();
       if (first === '') return null;
+      // Les marqueurs de fin de tour sont une consigne entre le Hub et claude, pas du texte à lire.
+      if (first.startsWith('<<LIVRABLE>>')) return 'Livrable rédigé';
+      if (first.startsWith('<<QUESTION>>')) return 'Question posée';
       return clip(first, TEXT_MAX);
     }
     case 'system': {
@@ -91,4 +94,37 @@ export function quotaBanner(runs: Run[]): string | null {
   if (times.length === 0) return 'Abonnement en pause';
   const at = new Date(Math.min(...times)).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
   return `Abonnement en pause · reprise vers ${at}`;
+}
+
+/** Les lancements d'un agent, le plus récent d'abord. */
+export function agentRuns(agentId: string, runs: Run[]): Run[] {
+  return runs.filter((r) => r.agentId === agentId).sort((a, b) => b.createdAt - a.createdAt);
+}
+
+const STATE_LABELS: Record<RunState, string> = {
+  queued: 'En file',
+  running: 'En cours',
+  waiting_user: 'Question',
+  delivered: 'Livrable prêt',
+  validated: 'Validé',
+  rejected: 'Rejeté',
+  error: 'Erreur',
+  quota_paused: 'En pause',
+  cancelled: 'Annulé',
+};
+
+/** État d'un lancement en clair ; en cours, avec la durée du tour tirée de son journal. */
+export function stateLabel(run: Run, events: Ev[], now: number): string {
+  const label = STATE_LABELS[run.state];
+  if (run.state !== 'running') return label;
+  const started = events.findLast((e) => e.kind === 'init')?.ts;
+  const minutes = started === undefined ? 0 : Math.floor((now - started) / 60_000);
+  return minutes > 0 ? `${label} · ${minutes} min` : label;
+}
+
+/** Ce qui a été demandé : le texte saisi et les noms des pièces jointes (jamais leur chemin sur le serveur). */
+export function requestSummary(run: Run, agent: AgentView | undefined): { text: string; files: string[] } {
+  const values = (type: 'texte' | 'fichier') =>
+    (agent?.entrees ?? []).filter((e) => e.type === type).flatMap((e) => (run.input[e.cle] ? [run.input[e.cle]!] : []));
+  return { text: values('texte').join(' · '), files: values('fichier').map(basename) };
 }

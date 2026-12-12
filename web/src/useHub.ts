@@ -24,5 +24,5 @@ export function useHub() {
     };
   }, [hub]);
 
-  return { state, loadEvents: hub.loadEvents };
+  return { state, loadEvents: hub.loadEvents, closeEvents: hub.closeEvents };
 }

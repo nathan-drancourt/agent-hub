@@ -290,3 +290,46 @@ test('stop() ferme la socket et annule la reconnexion ; start() repart', async (
   hub.stop();
   expect(last().closed).toBe(true);
 });
+
+test('un journal refermé ne suit plus le direct et ne se redemande plus', async () => {
+  const hub = await started();
+  hub.loadEvents('r1');
+  await flush();
+  hub.closeEvents('r1');
+  expect(ids(hub, 'r1')).toBeUndefined();
+  push({ type: 'event', runId: 'r1', event: ev(3) });
+  expect(ids(hub, 'r1')).toBeUndefined();
+  calls = [];
+  hub.wake();
+  await open();
+  expect(calls).toEqual([]);
+});
+
+test('une réponse en retard ne rouvre pas un journal refermé, et la réouverture repart du début', async () => {
+  const hub = await started();
+  held = [];
+  hub.loadEvents('r1');
+  hub.closeEvents('r1');
+  held[0]!.resolve();
+  await flush();
+  expect(ids(hub, 'r1')).toBeUndefined();
+  held = null;
+  calls = [];
+  hub.loadEvents('r1');
+  await flush();
+  expect(calls).toEqual(['r1 0']);
+  expect(ids(hub, 'r1')).toEqual([1, 2]);
+});
+
+test('un rattrapage en cours ne rouvre pas un journal refermé', async () => {
+  const hub = await started();
+  hub.loadEvents('r1');
+  await flush();
+  held = [];
+  hub.wake();
+  await open();
+  hub.closeEvents('r1');
+  held[0]!.resolve();
+  await flush();
+  expect(ids(hub, 'r1')).toBeUndefined();
+});

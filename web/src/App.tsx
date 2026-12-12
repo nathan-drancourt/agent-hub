@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import { parseRoute } from './route.js';
+import { Detail } from './screens/Detail.js';
 import { Home } from './screens/Home.js';
 import { useHub } from './useHub.js';
 
@@ -9,7 +10,7 @@ const onHashChange = (notify: () => void) => {
 };
 
 export function App() {
-  const { state } = useHub();
+  const { state, loadEvents, closeEvents } = useHub();
   const route = parseRoute(useSyncExternalStore(onHashChange, () => location.hash));
   return (
     <main>
@@ -20,6 +21,14 @@ export function App() {
       )}
       {route.page === 'home' ? (
         <Home state={state} />
+      ) : route.page === 'run' || route.page === 'agent' ? (
+        <Detail
+          key={`${route.page}/${route.id}`}
+          state={state}
+          route={route}
+          loadEvents={loadEvents}
+          closeEvents={closeEvents}
+        />
       ) : (
         <>
           <a className="back" href="#/">

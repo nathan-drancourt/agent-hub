@@ -19,6 +19,7 @@ export type Action =
   | { type: 'loaded'; agents: AgentView[]; runs: Run[] }
   | { type: 'run'; run: Run }
   | { type: 'events'; runId: string; events: Ev[] }
+  | { type: 'close'; runId: string }
   | { type: 'connected'; connected: boolean };
 
 export const initialState: State = { agents: [], runs: {}, events: {}, connected: false, loaded: false };
@@ -46,6 +47,10 @@ export function reduce(state: State, action: Action): State {
       if (known && fresh.length === 0) return state;
       const merged = [...(known ?? []), ...fresh].sort((a, b) => a.id - b.id);
       return { ...state, events: { ...state.events, [action.runId]: merged } };
+    }
+    case 'close': {
+      const { [action.runId]: closed, ...events } = state.events;
+      return closed ? { ...state, events } : state;
     }
     case 'connected':
       return action.connected === state.connected ? state : { ...state, connected: action.connected };

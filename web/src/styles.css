@@ -621,3 +621,372 @@ button:focus-visible {
     transition: none !important;
   }
 }
+
+/* Détail : le personnage en tête, le fil en direct, puis le résultat. Les actions restent sous le pouce. */
+.detail {
+  padding-bottom: 76px;
+}
+
+.detail-bar {
+  justify-content: flex-start;
+}
+
+.detail-bar h1 {
+  overflow: hidden;
+  flex: 1;
+  min-width: 0;
+  font-size: 1.125rem;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.detail-bar .back {
+  flex: none;
+  justify-content: center;
+  width: 44px;
+  margin-left: -12px;
+  padding: 0 0 6px;
+  font-size: 2rem;
+  line-height: 1;
+}
+
+.detail-bar .pill {
+  font-variant-numeric: tabular-nums;
+}
+
+.stage {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--tone, var(--border)) 55%, #2b3240);
+  border-radius: 16px;
+  background:
+    radial-gradient(70% 80% at 50% 100%, color-mix(in srgb, var(--agent) 22%, transparent), transparent),
+    linear-gradient(#1b2230, #151a23);
+}
+
+.request {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 12px 0;
+  font-size: 0.8125rem;
+  line-height: 1.4;
+}
+
+.request p {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  width: 100%;
+  margin: 0;
+  color: #b6c2d2;
+}
+
+.chip {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #2b3240;
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
+/* La scène de l'accueil, agrandie : la mise à l'échelle ne prend pas de place, la boîte la réserve. */
+.stage-scene {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  height: 158px;
+}
+
+.stage .scene {
+  margin: 0;
+  transform: scale(1.45);
+  transform-origin: bottom center;
+}
+
+.feed {
+  overflow-y: auto;
+  max-height: min(32vh, 18rem);
+  margin: 12px 0;
+  overscroll-behavior: contain;
+}
+
+.feed .empty {
+  margin: 0;
+  padding: 0 4px;
+}
+
+.feed-lines {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Un point par action, reliés par un trait. */
+.feed-lines li {
+  position: relative;
+  padding: 5px 0 5px 24px;
+  color: var(--muted);
+  font-family: ui-monospace, 'Cascadia Mono', Menlo, monospace;
+  font-size: 0.8125rem;
+  line-height: 1.4;
+}
+
+.feed-lines li::before,
+.feed-lines li::after {
+  content: '';
+  position: absolute;
+}
+
+.feed-lines li::before {
+  top: 0;
+  bottom: 0;
+  left: 8px;
+  width: 2px;
+  background: var(--border);
+}
+
+.feed-lines li:first-child::before {
+  top: 10px;
+}
+
+.feed-lines li:last-child::before {
+  bottom: calc(100% - 14px);
+}
+
+.feed-lines li::after {
+  top: 10px;
+  left: 4px;
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--bg);
+  border-radius: 50%;
+  background: var(--muted);
+}
+
+.feed-lines li[data-tone='outil']::after {
+  background: var(--ok);
+}
+
+/* Ce que dit l'agent se distingue de ce qu'il fait. */
+.feed-lines li[data-tone='parole'] {
+  color: var(--text);
+  font-family: inherit;
+  font-size: 0.875rem;
+}
+
+.feed-lines li[data-tone='echec'] {
+  color: var(--bad);
+}
+
+.feed-lines li[data-tone='echec']::after {
+  background: var(--bad);
+}
+
+/* En direct, la dernière ligne bat. */
+.feed-lines[data-live] li:last-child {
+  color: var(--blue);
+}
+
+.feed-lines[data-live] li:last-child::after {
+  background: var(--blue);
+  animation: pulse 1.2s ease-out infinite;
+}
+
+.panel {
+  margin: 0 0 12px;
+  padding: 12px;
+  border: 1px solid color-mix(in srgb, var(--tone) 45%, var(--border));
+  border-radius: 14px;
+  background: var(--surface);
+}
+
+.panel .section-title {
+  margin: 0 0 8px;
+  color: var(--tone);
+}
+
+/* Texte d'un agent : ses retours à la ligne, coupé n'importe où, et qui défile au-delà d'un tiers d'écran. */
+.panel-text {
+  overflow-y: auto;
+  max-height: 34vh;
+  margin: 0;
+  font-family: inherit;
+  font-size: 0.9375rem;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+
+.reply {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 12px 0;
+}
+
+.panel .reply {
+  margin-bottom: 0;
+}
+
+.reply label {
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+/* 16 px au moins : en dessous, iOS zoome sur le champ. */
+.reply textarea {
+  width: 100%;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 1rem;
+  resize: vertical;
+  scroll-margin-bottom: 160px;
+}
+
+.reply textarea:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+
+.reply .button {
+  align-self: stretch;
+}
+
+.files {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.files a {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 44px;
+  border-top: 1px solid var(--border);
+  color: var(--blue);
+  text-decoration: none;
+}
+
+.file-size {
+  flex: none;
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
+.failure {
+  margin: 0;
+  color: var(--bad);
+  font-size: 0.8125rem;
+}
+
+.actions {
+  position: fixed;
+  z-index: 1;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 40rem;
+  margin: 0 auto;
+  padding: 10px 14px max(10px, env(safe-area-inset-bottom));
+  border-top: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.actions-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+.actions-row {
+  display: flex;
+  gap: 8px;
+}
+
+.actions-row .button {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 48px;
+  padding: 0 4px;
+}
+
+.button.primary {
+  background: var(--action);
+  color: #fff;
+}
+
+.button.stop {
+  background: color-mix(in srgb, var(--bad) 16%, var(--surface));
+  color: #ff8a84;
+}
+
+.nothing {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 4px 0;
+}
+
+.nothing .button {
+  align-self: stretch;
+}
+
+.history {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.history a {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-height: 44px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  color: inherit;
+  text-decoration: none;
+}
+
+.history-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
+.history-text {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 0.875rem;
+}
+
+@keyframes pulse {
+  from {
+    box-shadow: 0 0 0 0 rgb(88 166 255 / 70%);
+  }
+
+  to {
+    box-shadow: 0 0 0 7px rgb(88 166 255 / 0%);
+  }
+}

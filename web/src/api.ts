@@ -62,6 +62,7 @@ export const api = {
       body: file,
     }),
   files: (id: string) => read<{ name: string; size: number }[]>(`${runUrl(id)}/files`),
+  fileUrl: (id: string, name: string) => `${runUrl(id)}/files/download?name=${encodeURIComponent(name)}`,
 };
 
 export type Api = typeof api;
