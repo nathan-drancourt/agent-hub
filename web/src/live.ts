@@ -22,6 +22,8 @@ export function createHub(api: Pick<Api, 'agents' | 'runs' | 'run'>, openSocket:
   /** Journaux dont l'historique n'est pas sûr d'être complet : à redemander depuis le début. */
   const partial = new Set<string>();
   let socket: Socket | null = null;
+  /** `socket` une fois ouverte, donc abonnée aux événements ; null pendant la connexion ou hors connexion. */
+  let subscribed: Socket | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let delay = MIN_DELAY_MS;
   let started = false;
@@ -35,6 +37,7 @@ export function createHub(api: Pick<Api, 'agents' | 'runs' | 'run'>, openSocket:
 
   const drop = (): void => {
     clearTimeout(timer);
+    subscribed = null;
     if (!socket) return;
     socket.onopen = socket.onmessage = socket.onclose = null;
     socket.close();
@@ -82,6 +85,7 @@ export function createHub(api: Pick<Api, 'agents' | 'runs' | 'run'>, openSocket:
     const current = openSocket();
     socket = current;
     current.onopen = () => {
+      subscribed = current;
       dispatch({ type: 'connected', connected: true });
       void sync(current);
     };
@@ -115,13 +119,14 @@ export function createHub(api: Pick<Api, 'agents' | 'runs' | 'run'>, openSocket:
       if (runId in state.events && !partial.has(runId)) return;
       partial.add(runId);
       dispatch({ type: 'events', runId, events: [] });
-      const current = socket;
+      const atRequest = subscribed;
       api.run(runId).then(
         ({ run, events }) => {
           dispatch({ type: 'run', run });
           dispatch({ type: 'events', runId, events });
-          // Demandé hors connexion ou sur une socket remplacée depuis : des événements ont pu passer entre-temps.
-          if (current !== null && socket === current) partial.delete(runId);
+          // L'historique ne rejoint le direct que si la même socket était déjà ouverte à la demande ; sinon des
+          // événements ont pu passer entre les deux, et seul un rattrapage lèvera la marque.
+          if (atRequest !== null && subscribed === atRequest) partial.delete(runId);
         },
         (err: unknown) => {
           if (!isClientError(err) && socket) retry();

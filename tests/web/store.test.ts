@@ -88,5 +88,8 @@ test('resync : un journal refusé (4xx) n’empêche pas les autres, une autre e
   const dispatch = (action: Action) => (state = reduce(state, action));
   for (const status of [404, 400, 414]) await resync(api(status), state, dispatch);
   expect(state.events.r2!.map((e) => e.id)).toEqual([7]);
-  await expect(resync(api(500), state, dispatch)).rejects.toThrow('Lancement introuvable');
+  // Délai dépassé, trop de requêtes et panne serveur sont passagers : à réessayer.
+  for (const status of [408, 429, 500]) {
+    await expect(resync(api(status), state, dispatch)).rejects.toThrow('Lancement introuvable');
+  }
 });

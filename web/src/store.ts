@@ -50,10 +50,10 @@ export function reduce(state: State, action: Action): State {
   }
 }
 
-/** Refus 4xx : propre à la requête (lien périmé ou mal formé), réessayer ne changerait rien. */
+/** Refus 4xx propre à la requête (lien périmé ou mal formé) : réessayer ne changerait rien. 408 et 429 sont passagers. */
 export function isClientError(err: unknown): boolean {
   const { status } = err as { status?: unknown };
-  return typeof status === 'number' && status >= 400 && status < 500;
+  return typeof status === 'number' && status >= 400 && status < 500 && status !== 408 && status !== 429;
 }
 
 /**

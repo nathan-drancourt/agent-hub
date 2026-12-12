@@ -245,6 +245,30 @@ test('historique arrivé après un changement de socket : le journal reste à v�
   expect(ids(hub, 'r1')).toEqual([1, 2, 3, 4, 5]);
 });
 
+test.each([
+  ['au retour au premier plan', (hub: ReturnType<typeof createHub>) => hub.wake()],
+  ['après un arrêt puis un redémarrage', (hub: ReturnType<typeof createHub>) => (hub.stop(), hub.start())],
+])('historique demandé pendant la connexion (%s) : aucun événement perdu', async (_nom, reconnect) => {
+  const hub = await started();
+  reconnect(hub);
+  held = [];
+  hub.loadEvents('r1');
+  await flush();
+  // Émis avant l'abonnement de la nouvelle socket.
+  journal = [...journal, ev(3), ev(4)];
+  await open();
+  journal = [...journal, ev(5)];
+  push({ type: 'event', runId: 'r1', event: ev(5) });
+  const [history, catchUp] = held;
+  held = null;
+  history!.resolve();
+  await flush();
+  catchUp!.reject(new Error('Hub injoignable'));
+  await vi.advanceTimersByTimeAsync(1000);
+  await open();
+  expect(ids(hub, 'r1')).toEqual([1, 2, 3, 4, 5]);
+});
+
 test.each(['inconnu', 'long'])('lancement refusé (%s) : la connexion reste en place', async (id) => {
   const hub = await started();
   hub.loadEvents(id);
