@@ -10,6 +10,7 @@ import { Bus } from '../../src/bus.js';
 import type { Config } from '../../src/config.js';
 import { openDb } from '../../src/db.js';
 import { RunRepo } from '../../src/runs/repo.js';
+import { IllegalTransition } from '../../src/runs/state.js';
 import { Runner, type Hooks, type Spawner } from '../../src/runner/runner.js';
 
 const NOW = 1_765_440_000_000;
@@ -73,6 +74,7 @@ beforeEach(() => {
     claudeBin: 'claude',
     maxConcurrent: 1,
     ntfyUrl: null,
+    publicUrl: null,
     quotaRetryMinutes: 30,
   };
   hooks = { beforeRun: async () => {}, afterRun: async () => {} };
@@ -369,4 +371,78 @@ test('variables du hook jamais héritées du processus du Hub', async () => {
   expect(lastEnv().AGENT_HUB_SCRIPTS).toBeUndefined();
   expect(lastEnv().AGENT_HUB_SKILLS).toBe('[]');
   expect(lastArgs()).toContain('--settings');
+});
+
+const RETRY = 'La tentative précédente a échoué. Reprends là où tu en étais.';
+
+/** Lancement amené en erreur sans processus : le Runner arrêté ne le relance pas tout seul. */
+const enErreur = (sessionId?: string) => {
+  runner.stop();
+  const id = repo.create('fake', {}, 'plus court').id;
+  repo.apply(id, 'start');
+  return repo.apply(id, 'fail', { sessionId, error: 'boum' });
+};
+
+test('retry depuis error : requeue et reprise de la session', () => {
+  const r = enErreur('fake-1');
+  expect(runner.retry(r.id)).toMatchObject({
+    state: 'queued',
+    sessionId: 'fake-1',
+    pendingPrompt: `${RETRY}\n\nPour rappel, mon dernier message : plus court`,
+  });
+});
+
+test('retry répété : le rappel ne s’empile pas', () => {
+  const r = enErreur('fake-1');
+  const premier = runner.retry(r.id).pendingPrompt;
+  repo.apply(r.id, 'start');
+  repo.apply(r.id, 'fail');
+  expect(runner.retry(r.id).pendingPrompt).toBe(premier);
+});
+
+test('retry depuis error sans session : même prompt qu’avant', () => {
+  const r = enErreur();
+  expect(runner.retry(r.id)).toMatchObject({ state: 'queued', pendingPrompt: 'plus court' });
+});
+
+test('retry relance claude avec la session', async () => {
+  const r = runner.enqueue('fake', { idee: 'SCENARIO=livrable' }); await runner.idle();
+  repo.apply(r.id, 'retouch', { pendingPrompt: 'SCENARIO=crash' });
+  repo.apply(r.id, 'start');
+  repo.apply(r.id, 'fail', { error: 'boum' });
+  runner.retry(r.id); await runner.idle();
+  expect(lastArgs()).toEqual(expect.arrayContaining(['--resume', 'fake-1']));
+  expect(lastSpawn().stdin).toContain(RETRY);
+});
+
+test('retry depuis quota_paused : requeue avec le même prompt', () => {
+  runner.stop();
+  const id = repo.create('fake', {}, 'plus court').id;
+  repo.apply(id, 'start');
+  repo.apply(id, 'quota', { sessionId: 'fake-1', resumeAt: NOW + 1000 });
+  expect(runner.retry(id)).toMatchObject({ state: 'queued', pendingPrompt: 'plus court' });
+});
+
+test('retry depuis running ou delivered : IllegalTransition, rien ne change', () => {
+  runner.stop();
+  const id = repo.create('fake', {}, 'x').id;
+  for (const ev of ['start', 'deliver'] as const) {
+    const avant = repo.apply(id, ev, { sessionId: 'fake-1' });
+    expect(() => runner.retry(id)).toThrow(IllegalTransition);
+    expect(repo.get(id)).toEqual(avant);
+  }
+});
+
+test('minuteur de quota périmé : ne raccourcit pas une nouvelle pause', () => {
+  const id = repo.create('fake', {}, 'x').id;
+  repo.apply(id, 'start');
+  const ancienne = repo.apply(id, 'quota', { resumeAt: NOW + 60_000 });
+  runner.stop(); fireTimers();
+  runner.scheduleQuotaResume(ancienne);
+  // Relance manuelle, puis nouvelle pause avec une échéance plus lointaine.
+  runner.retry(id);
+  repo.apply(id, 'start');
+  repo.apply(id, 'quota', { resumeAt: NOW + 120_000 });
+  fireTimers();
+  expect(repo.get(id)!.state).toBe('quota_paused');
 });

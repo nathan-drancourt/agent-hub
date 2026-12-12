@@ -201,3 +201,18 @@ test('état terminal : entrée oubliée, sans notification', () => {
   bus.emit('run', run('validated'));
   expect(envois).toHaveLength(1);
 });
+
+test('en-tête Click = <publicUrl>/#/run/<id>, absent sans publicUrl', () => {
+  const sheets = new Map([['redacteur', sheet]]);
+  attachNotifier(bus, sheets, URL_NTFY, post, 'https://hub.example.ts.net');
+  bus.emit('run', run('delivered', { outcomeText: 'fini' }));
+  expect(envois[0].headers).toEqual({
+    Title: 'Rédacteur : livrable prêt',
+    Click: 'https://hub.example.ts.net/#/run/run-1',
+  });
+  bus = new Bus();
+  envois = [];
+  attachNotifier(bus, sheets, URL_NTFY, post, null);
+  bus.emit('run', run('delivered', { outcomeText: 'fini' }));
+  expect(envois[0].headers).toEqual({ Title: 'Rédacteur : livrable prêt' });
+});

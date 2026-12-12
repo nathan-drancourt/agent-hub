@@ -58,6 +58,7 @@ export function attachNotifier(
   sheets: Map<string, AgentSheet>,
   ntfyUrl: string | null,
   post: Post = postParDefaut,
+  publicUrl: string | null = null,
 ): void {
   if (ntfyUrl === null) return;
   // Dernier état vu par run : on ne notifie qu'à l'entrée dans un état, pas à chaque émission du même état.
@@ -72,7 +73,10 @@ export function attachNotifier(
       if (!message || precedent === run.state) return;
       const nom = sheets.get(run.agentId)?.nom ?? run.agentId;
       const { titre, corps } = message(nom, run);
-      post(ntfyUrl, corps, { Title: titre }).catch((err: unknown) => journaliser(err, ntfyUrl));
+      // Toucher la notification ouvre le lancement dans l'interface.
+      const headers: Record<string, string> = { Title: titre };
+      if (publicUrl !== null) headers.Click = `${publicUrl}/#/run/${run.id}`;
+      post(ntfyUrl, corps, headers).catch((err: unknown) => journaliser(err, ntfyUrl));
     } catch (err) {
       journaliser(err, ntfyUrl);
     }

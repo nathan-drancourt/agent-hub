@@ -12,3 +12,15 @@ test('PORT 0 accepté (port choisi par le système)', () =>
   expect(loadConfig({ HOST: 'x', PORT: '0' }).port).toBe(0));
 test('PORT hors plage refusé', () =>
   expect(() => loadConfig({ HOST: 'x', PORT: '65536' })).toThrow(/PORT/));
+
+test('PUBLIC_URL absente : publicUrl nul', () => expect(loadConfig({ HOST: 'x' }).publicUrl).toBeNull());
+test('PUBLIC_URL : http ou https, sans barre finale', () => {
+  expect(loadConfig({ HOST: 'x', PUBLIC_URL: 'https://hub.example.ts.net/' }).publicUrl).toBe('https://hub.example.ts.net');
+  expect(loadConfig({ HOST: 'x', PUBLIC_URL: 'http://Hub.Local:8787//' }).publicUrl).toBe('http://hub.local:8787');
+  expect(loadConfig({ HOST: 'x', PUBLIC_URL: 'https://hub.example/agents/' }).publicUrl).toBe('https://hub.example/agents');
+});
+test('PUBLIC_URL d’un autre protocole ou illisible refusée', () => {
+  for (const PUBLIC_URL of ['ftp://hub.example', 'hub.example.ts.net', 'javascript:alert(1)', '']) {
+    expect(() => loadConfig({ HOST: 'x', PUBLIC_URL })).toThrow(/PUBLIC_URL/);
+  }
+});

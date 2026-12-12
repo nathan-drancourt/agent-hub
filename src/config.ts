@@ -12,6 +12,8 @@ export type Config = {
   claudeBin: string;
   maxConcurrent: 1 | 2;
   ntfyUrl: string | null;
+  /** Adresse publique de l’interface (liens des notifications), sans barre finale. */
+  publicUrl: string | null;
   quotaRetryMinutes: number;
 };
 
@@ -41,6 +43,14 @@ const schema = z.object({
   CLAUDE_BIN: texte('claude'),
   MAX_CONCURRENT: entier('MAX_CONCURRENT', 1, 2, 1),
   NTFY_URL: z.url({ error: 'NTFY_URL doit être une URL valide' }).optional(),
+  PUBLIC_URL: z
+    .url({ protocol: /^https?$/, error: 'PUBLIC_URL doit être une URL http ou https' })
+    .transform((v) => {
+      // Identifiants, paramètres et ancre écartés : on y ajoute `/#/run/<id>`.
+      const url = new URL(v);
+      return url.origin + url.pathname.replace(/\/+$/, '');
+    })
+    .optional(),
   QUOTA_RETRY_MINUTES: entier('QUOTA_RETRY_MINUTES', 1, 24 * 60, 30),
 });
 
@@ -61,6 +71,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     claudeBin: e.CLAUDE_BIN,
     maxConcurrent: e.MAX_CONCURRENT as 1 | 2,
     ntfyUrl: e.NTFY_URL ?? null,
+    publicUrl: e.PUBLIC_URL ?? null,
     quotaRetryMinutes: e.QUOTA_RETRY_MINUTES,
   };
 }

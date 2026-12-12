@@ -7,6 +7,7 @@ import type { Run, RunRepo } from '../runs/repo.js';
 import { buildClaudeArgs, buildInitialPrompt, parseOutcome } from './command.js';
 import { permissionEnv } from './permissions.js';
 import { StreamAccumulator } from './stream.js';
+import { IllegalTransition } from '../runs/state.js';
 
 export type Spawner = (
   cmd: string,
@@ -30,6 +31,7 @@ export type RunnerDeps = {
 };
 
 const TICK_INTERVAL_MS = 15_000;
+const RETRY_PROMPT = 'La tentative précédente a échoué. Reprends là où tu en étais.';
 /** Délai laissé à claude pour s'arrêter après SIGTERM, avant SIGKILL. */
 const KILL_GRACE_MS = 10_000;
 
@@ -132,6 +134,32 @@ export class Runner {
     return run;
   }
 
+  validate(runId: string): Run {
+    return this.repo.apply(runId, 'validate');
+  }
+
+  reject(runId: string): Run {
+    return this.repo.apply(runId, 'reject');
+  }
+
+  /** Relance demandée par l'utilisateur, après une erreur ou sans attendre la fin d'une pause de quota. */
+  retry(runId: string): Run {
+    const current = this.repo.get(runId);
+    if (!current) throw new Error(`Lancement introuvable : ${runId}`);
+    // La table autorise aussi `requeue` depuis running (redémarrage du serveur) : pas pour l'utilisateur.
+    if (current.state !== 'error' && current.state !== 'quota_paused') {
+      throw new IllegalTransition(current.state, 'requeue');
+    }
+    // Après une erreur avec session, on reprend en rappelant le dernier message ; sinon le prompt reste tel quel.
+    // Un rappel déjà présent n'est pas empilé par une nouvelle relance.
+    const resume =
+      current.state === 'error' && current.sessionId !== null && !current.pendingPrompt?.startsWith(RETRY_PROMPT);
+    const reminder = current.pendingPrompt ? `\n\nPour rappel, mon dernier message : ${current.pendingPrompt}` : '';
+    const run = this.repo.apply(runId, 'requeue', resume ? { pendingPrompt: RETRY_PROMPT + reminder } : {});
+    this.tick();
+    return run;
+  }
+
   cancel(runId: string): Run {
     const slot = this.slots.get(runId);
     if (slot && !slot.settled) {
@@ -152,7 +180,9 @@ export class Runner {
   scheduleQuotaResume(run: Run): void {
     const delay = Math.max(0, (run.resumeAt ?? this.now()) - this.now());
     this.setTimer(() => {
-      if (this.repo.get(run.id)?.state !== 'quota_paused') return;
+      // Une relance manuelle suivie d'une nouvelle pause laisse ce minuteur périmé : il ne fait rien.
+      const current = this.repo.get(run.id);
+      if (current?.state !== 'quota_paused' || current.resumeAt !== run.resumeAt) return;
       this.repo.apply(run.id, 'requeue');
       this.tick();
     }, delay);

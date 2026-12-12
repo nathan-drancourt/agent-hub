@@ -174,3 +174,14 @@ test('point d\'entrée reconnu quand le chemin passe par un lien', async () => {
   fs.unlinkSync(lien);
   expect(stderr).toContain('Démarrage impossible');
 }, 30_000);
+
+test('garde d’origine : HOST, localhost, 127.0.0.1 et l’hôte de PUBLIC_URL seulement', async () => {
+  hub = await start(
+    { HOST: '127.0.0.1', PORT: '0', DB_PATH: tmpDb, AGENTS_DIR: 'agents', PUBLIC_URL: 'https://Hub.Example.ts.net/' },
+    { spawn: recordingSpawn, git: okGit, now: () => NOW, setTimer: () => null },
+  );
+  const statut = async (host: string) =>
+    (await hub!.app.inject({ method: 'GET', url: '/api/agents', headers: { host } })).statusCode;
+  for (const host of ['127.0.0.1:8787', 'localhost', 'hub.example.ts.net']) expect(await statut(host)).toBe(200);
+  expect(await statut('evil.test')).toBe(403);
+});

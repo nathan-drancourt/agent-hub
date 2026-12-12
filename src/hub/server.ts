@@ -13,9 +13,35 @@ export type ServerDeps = {
   repo: RunRepo;
   bus: Bus;
   sheets: Map<string, AgentSheet>;
+  /** Noms d’hôte acceptés (minuscules, sans port) dans `Host` et `Origin` ; absent : pas de contrôle. */
+  hosts?: ReadonlySet<string>;
   /** Journal des erreurs internes ; stderr par défaut (journald en production). */
   log?: (message: string, err: unknown) => void;
 };
+
+/** Ce que l'interface reçoit d'une fiche : ni permissions, ni dossiers, ni scripts. */
+export type AgentView = Pick<AgentSheet, 'id' | 'nom' | 'couleur' | 'skills' | 'entrees' | 'livrable' | 'planification'>;
+
+const toView = ({ id, nom, couleur, skills, entrees, livrable, planification }: AgentSheet): AgentView => ({
+  id,
+  nom,
+  couleur,
+  skills,
+  entrees,
+  livrable,
+  planification,
+});
+
+/** Nom d'hôte d'un en-tête `Host`, en minuscules et sans port ; null si l'en-tête est mal formé. */
+function hostName(header: string | undefined): string | null {
+  return /^(\[[0-9a-f:.]+\]|[a-z0-9._-]+)(:\d+)?$/i.exec(header ?? '')?.[1]?.toLowerCase() ?? null;
+}
+
+/** Nom d'hôte d'un en-tête `Origin` http(s) ; null pour `null` ou tout autre schéma. */
+function originName(header: string): string | null {
+  const match = /^https?:\/\/([^/]+)$/i.exec(header);
+  return match ? hostName(match[1]) : null;
+}
 
 /** Clé par état : TypeScript exige qu'aucun état ne manque. */
 const RUN_STATES: Record<RunState, true> = {
@@ -140,6 +166,21 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   };
 
   void app.register(websocket);
+  // Contre le DNS rebinding et les requêtes d'autres sites ; couvre aussi l'upgrade WebSocket.
+  const { hosts } = deps;
+  if (hosts) {
+    // Après le plugin websocket : son hook doit passer avant, sinon la socket d'un upgrade refusé reste ouverte
+    // et bloque la fermeture du serveur.
+    app.after(() => {
+      app.addHook('onRequest', async (req) => {
+        const allowed = (name: string | null) => name !== null && hosts.has(name);
+        const { host, origin } = req.headers;
+        if (!allowed(hostName(host)) || (origin !== undefined && !allowed(originName(origin)))) {
+          throw new ApiError(403, 'Hôte non autorisé');
+        }
+      });
+    });
+  }
   void app.register(async (api) => {
     api.get('/ws', { websocket: true }, (socket) => {
       sockets.add(socket);
@@ -147,7 +188,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
       socket.on('error', () => sockets.delete(socket));
     });
 
-    api.get('/api/agents', async () => [...sheets.values()]);
+    api.get('/api/agents', async (): Promise<AgentView[]> => [...sheets.values()].map(toView));
 
     api.post('/api/runs', async (req, reply) => {
       const { agentId, input } = parse(createBody, req.body);
@@ -190,6 +231,26 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
       const { id } = parse(idParams, req.params);
       findRun(id);
       return runner.cancel(id);
+    });
+
+    api.post('/api/runs/:id/validate', async (req) => {
+      const { id } = parse(idParams, req.params);
+      if (sheets.get(findRun(id).agentId)?.livrable === 'deploiement') {
+        throw new ApiError(409, 'Validation des déploiements pas encore disponible');
+      }
+      return runner.validate(id);
+    });
+
+    api.post('/api/runs/:id/reject', async (req) => {
+      const { id } = parse(idParams, req.params);
+      findRun(id);
+      return runner.reject(id);
+    });
+
+    api.post('/api/runs/:id/retry', async (req) => {
+      const { id } = parse(idParams, req.params);
+      findRun(id);
+      return runner.retry(id);
     });
   });
 

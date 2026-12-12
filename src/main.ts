@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import type { FastifyInstance } from 'fastify';
 import { loadSheets } from './agents/sheet.js';
 import { Bus } from './bus.js';
-import { loadConfig } from './config.js';
+import { loadConfig, type Config } from './config.js';
 import { openDb } from './db.js';
 import { buildServer } from './hub/server.js';
 import { attachNotifier } from './notify/ntfy.js';
@@ -25,6 +25,15 @@ export type Hub = { app: FastifyInstance; runner: Runner; stop(): Promise<void> 
 const RESTART_PROMPT = 'Le serveur a redémarré pendant ton tour. Reprends là où tu en étais.';
 
 const defaultSpawn: Spawner = (cmd, args, opts) => nodeSpawn(cmd, args, { ...opts, shell: false });
+
+/** Noms sous lesquels le Hub est joignable : adresse d'écoute, boucle locale et adresse publique. */
+function allowedHosts({ host, publicUrl }: Config): Set<string> {
+  // Une adresse IPv6 s'écrit entre crochets dans `Host`.
+  const listen = host.includes(':') ? `[${host}]` : host.toLowerCase();
+  const hosts = new Set([listen, 'localhost', '127.0.0.1']);
+  if (publicUrl !== null) hosts.add(new URL(publicUrl).hostname);
+  return hosts;
+}
 
 /** Reprend les lancements laissés en cours ou en pause de quota par le processus précédent. */
 function recover(repo: RunRepo, runner: Runner, now: () => number): void {
@@ -74,8 +83,8 @@ export async function start(env: Record<string, string | undefined>, overrides: 
       now,
       setTimer,
     });
-    attachNotifier(bus, sheets, config.ntfyUrl);
-    const app = buildServer({ runner, repo, bus, sheets });
+    attachNotifier(bus, sheets, config.ntfyUrl, undefined, config.publicUrl);
+    const app = buildServer({ runner, repo, bus, sheets, hosts: allowedHosts(config) });
     try {
       await app.listen({ host: config.host, port: config.port });
     } catch (err) {

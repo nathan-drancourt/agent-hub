@@ -62,6 +62,7 @@ beforeEach(() => {
     claudeBin: 'claude',
     maxConcurrent: 1,
     ntfyUrl: null,
+    publicUrl: null,
     quotaRetryMinutes: 30,
   };
   // Les minuteurs (tick périodique, délai) ne se déclenchent jamais : les tests restent rapides et déterministes.
@@ -161,6 +162,9 @@ test('lancement introuvable : 404 sur toutes les routes', async () => {
     await post(`/api/runs/${id}/answer`, { text: 'oui' }),
     await post(`/api/runs/${id}/retouch`, { text: 'oui' }),
     await post(`/api/runs/${id}/cancel`),
+    await post(`/api/runs/${id}/validate`),
+    await post(`/api/runs/${id}/reject`),
+    await post(`/api/runs/${id}/retry`),
   ]) {
     expect(res.statusCode).toBe(404);
     expect(res.json()).toEqual({ erreur: 'Lancement introuvable' });
@@ -290,4 +294,114 @@ test('erreur interne : 500 en français et journalisée', async () => {
   } finally {
     await broken.close();
   }
+});
+
+test('agents : ni permissions, ni dossiers, ni scripts', async () => {
+  const agents = (await get('/api/agents')).json() as Record<string, unknown>[];
+  for (const agent of agents) {
+    expect(Object.keys(agent).sort()).toEqual(
+      ['couleur', 'entrees', 'id', 'livrable', 'nom', 'planification', 'skills'],
+    );
+  }
+  expect(agents.find((a) => a.id === 'fake')).toEqual({
+    id: 'fake',
+    nom: 'Agent factice',
+    couleur: '#8b949e',
+    skills: [],
+    entrees: [{ cle: 'idee', libelle: 'Ton idée', type: 'texte' }],
+    livrable: 'texte',
+    planification: null,
+  });
+});
+
+const REFUS = { erreur: 'Hôte non autorisé' };
+
+test('hôte ou origine inconnus refusés', async () => {
+  const garde = buildServer({ runner, repo, bus, sheets, hosts: new Set(['hub.example.ts.net', '127.0.0.1']) });
+  const appel = (method: 'GET' | 'POST', headers: Record<string, string>) =>
+    garde.inject({ method, url: '/api/runs', headers, payload: method === 'POST' ? { agentId: 'fake', input: { idee: 'x' } } : undefined });
+  try {
+    for (const method of ['GET', 'POST'] as const) {
+      for (const headers of [
+        { host: 'evil.test' },
+        { host: 'evil@hub.example.ts.net' },
+        { host: '127.0.0.1', origin: 'http://evil.test' },
+        { host: '127.0.0.1', origin: 'null' },
+        { host: '127.0.0.1', origin: 'file://hub.example.ts.net' },
+      ] as Record<string, string>[]) {
+        const res = await appel(method, headers);
+        expect([method, headers, res.statusCode]).toEqual([method, headers, 403]);
+        expect(res.json()).toEqual(REFUS);
+      }
+    }
+    expect(repo.list()).toHaveLength(0);
+    expect((await garde.inject({ url: '/inconnue', headers: { host: 'evil.test' } })).statusCode).toBe(403);
+    expect((await appel('GET', { host: 'hub.example.ts.net' })).statusCode).toBe(200);
+    expect((await appel('GET', { host: 'HUB.example.ts.net:443', origin: 'https://hub.example.ts.net' })).statusCode).toBe(200);
+  } finally {
+    await garde.close();
+  }
+});
+
+test('hôte ou origine inconnus : upgrade WebSocket refusé', async () => {
+  const garde = buildServer({ runner, repo, bus, sheets, hosts: new Set(['127.0.0.1']) });
+  await garde.listen({ port: 0, host: '127.0.0.1' });
+  const { port } = garde.server.address() as { port: number };
+  /** Statut HTTP de la réponse à l'upgrade : 101 si la socket s'ouvre. */
+  const upgrade = (options: WebSocket.ClientOptions) =>
+    new Promise<number | undefined>((resolve, reject) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, options);
+      ws.once('open', () => {
+        ws.close();
+        resolve(101);
+      });
+      ws.once('unexpected-response', (req, res) => {
+        resolve(res.statusCode);
+        req.destroy();
+      });
+      ws.once('error', reject);
+    });
+  try {
+    expect(await upgrade({ origin: 'http://evil.test' })).toBe(403);
+    expect(await upgrade({ headers: { host: 'evil.test' } })).toBe(403);
+    expect(await upgrade({ origin: `http://127.0.0.1:${port}` })).toBe(101);
+  } finally {
+    await garde.close();
+  }
+});
+
+test('valider et rejeter un livrable texte', async () => {
+  for (const [action, state] of [['validate', 'validated'], ['reject', 'rejected']] as const) {
+    const run = await enqueue('SCENARIO=livrable');
+    expect((await post(`/api/runs/${run.id}/${action}`)).statusCode).toBe(409);
+    await runner.idle();
+    const res = await post(`/api/runs/${run.id}/${action}`);
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ id: run.id, state });
+  }
+});
+
+test('valider un déploiement : 409, rejet possible', async () => {
+  sheets.set('deploy', { ...sheets.get('fake')!, id: 'deploy', livrable: 'deploiement' });
+  const run = (await post('/api/runs', { agentId: 'deploy', input: { idee: 'SCENARIO=livrable' } })).json() as Run;
+  await runner.idle();
+  const res = await post(`/api/runs/${run.id}/validate`);
+  expect(res.statusCode).toBe(409);
+  expect(res.json()).toEqual({ erreur: 'Validation des déploiements pas encore disponible' });
+  expect(repo.get(run.id)!.state).toBe('delivered');
+  expect((await post(`/api/runs/${run.id}/reject`)).statusCode).toBe(200);
+});
+
+test('relancer : 200 depuis error, 409 sinon', async () => {
+  const run = await enqueue('SCENARIO=crash');
+  await runner.idle();
+  const res = await post(`/api/runs/${run.id}/retry`);
+  expect(res.statusCode).toBe(200);
+  expect(res.json()).toMatchObject({ id: run.id, state: 'queued' });
+  await runner.idle();
+  const livre = await enqueue('SCENARIO=livrable');
+  await runner.idle();
+  const refus = await post(`/api/runs/${livre.id}/retry`);
+  expect(refus.statusCode).toBe(409);
+  expect(refus.json()).toEqual({ erreur: "Ce lancement n'attend pas cette action (état : delivered)" });
 });
