@@ -5,6 +5,11 @@
   --surface: #161b22;
   --border: #30363d;
   --warn: #e3b341;
+  --blue: #58a6ff;
+  --action: #1f6feb;
+  --go: #238636;
+  --ok: #3fb950;
+  --bad: #f85149;
   font-family: system-ui, sans-serif;
   color-scheme: dark;
 }
@@ -28,8 +33,83 @@ main {
   padding: max(12px, env(safe-area-inset-top)) 14px max(12px, env(safe-area-inset-bottom));
 }
 
+.bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 40px;
+  margin-bottom: 8px;
+}
+
 h1 {
-  font-size: 1.25rem;
+  margin: 0;
+  font-size: 1.375rem;
+}
+
+.section-title {
+  margin: 14px 0 8px;
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.urgent {
+  color: var(--warn);
+}
+
+.pill {
+  flex: none;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--tone, var(--muted)) 20%, transparent);
+  color: var(--tone, var(--muted));
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
+.active {
+  --tone: var(--blue);
+}
+
+/* La couleur d'un état, partagée par les cartes et les pièces. */
+[data-state='question'],
+[data-state='pause'] {
+  --tone: var(--warn);
+}
+
+[data-state='pret'] {
+  --tone: var(--ok);
+}
+
+[data-state='erreur'] {
+  --tone: var(--bad);
+}
+
+[data-state='travaille'] {
+  --tone: var(--blue);
+}
+
+a:focus-visible,
+button:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+
+.back {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding-right: 12px;
+  color: var(--blue);
+  text-decoration: none;
+}
+
+.empty {
+  color: var(--muted);
+  font-size: 0.875rem;
 }
 
 .banner {
@@ -45,6 +125,446 @@ h1 {
   color: var(--warn);
 }
 
+/* À traiter : bande qui défile du doigt, la carte suivante dépasse pour le montrer. */
+.todo-strip {
+  display: flex;
+  gap: 10px;
+  margin: 0 -14px;
+  padding: 2px 14px 6px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  list-style: none;
+}
+
+.todo-card {
+  flex: 0 0 min(64%, 16rem);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid var(--tone);
+  border-radius: 14px;
+  background: var(--surface);
+}
+
+.todo-card:only-child {
+  flex-basis: 100%;
+}
+
+.todo-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 44px;
+  color: inherit;
+  text-decoration: none;
+}
+
+.todo-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.todo-agent {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  font-weight: 700;
+}
+
+.todo-agent::before {
+  content: '';
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background-color: var(--agent, var(--muted));
+}
+
+.todo-text {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  font-size: 0.875rem;
+  line-height: 1.4;
+}
+
+.todo-failure {
+  margin: 0;
+  color: var(--bad);
+  font-size: 0.8125rem;
+}
+
+/* Calé à gauche, comme dans la maquette : il reste visible sur la carte qui dépasse de l'écran. */
+.button {
+  display: flex;
+  align-self: flex-start;
+  align-items: center;
+  justify-content: center;
+  min-width: 6.5rem;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--border);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.875rem;
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.button.go {
+  background: var(--go);
+  color: #fff;
+}
+
+.button:disabled {
+  opacity: 0.6;
+}
+
+/* Le bureau : deux pièces par ligne, avec la place du bouton flottant en dessous. */
+.office {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0;
+  padding: 0 0 80px;
+  list-style: none;
+}
+
+.room {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow: hidden;
+  border: 1px solid #2b3240;
+  border-radius: 14px;
+  background: linear-gradient(#1b2230, #151a23);
+  color: var(--text);
+  text-decoration: none;
+}
+
+.room[data-state='question'],
+.room[data-state='pret'],
+.room[data-state='erreur'] {
+  border-color: var(--tone);
+}
+
+.room-name,
+.room-status {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.room-name {
+  padding: 9px 10px 0;
+  font-size: 0.9375rem;
+  font-weight: 700;
+}
+
+.room-status {
+  padding: 1px 10px 0;
+  color: var(--tone, var(--muted));
+  font-size: 0.75rem;
+}
+
+/* La scène : largeur fixe, centrée dans la pièce ; le sol prend toute la largeur. */
+.scene {
+  position: relative;
+  display: block;
+  width: 150px;
+  height: 108px;
+  margin: auto auto 0;
+}
+
+.scene > span {
+  position: absolute;
+}
+
+.scene .floor {
+  right: -60px;
+  bottom: 0;
+  left: -60px;
+  height: 28px;
+  border-top: 1px solid #2f384c;
+  background: #22293a;
+}
+
+.chair {
+  bottom: 12px;
+  left: 20px;
+  width: 8px;
+  height: 46px;
+  border-radius: 4px;
+  background: #3a4256;
+}
+
+.guy {
+  bottom: 18px;
+  left: 26px;
+  width: 30px;
+  height: 58px;
+}
+
+.head,
+.torso {
+  position: absolute;
+  display: block;
+  background-color: var(--agent);
+}
+
+.head {
+  top: 0;
+  left: 4px;
+  width: 24px;
+  height: 23px;
+  border-radius: 50%;
+  background-image: linear-gradient(rgb(255 255 255 / 30%), rgb(255 255 255 / 14%));
+}
+
+/* Les deux yeux, tournés vers l'écran. */
+.head::before {
+  content: '';
+  position: absolute;
+  top: 9px;
+  left: 12px;
+  width: 3px;
+  height: 4px;
+  border-radius: 2px;
+  background: #0d1117;
+  box-shadow: 6px 0 #0d1117;
+}
+
+.torso {
+  bottom: 0;
+  left: 0;
+  width: 30px;
+  height: 34px;
+  border-radius: 15px 15px 6px 6px;
+}
+
+.desk {
+  bottom: 36px;
+  left: 54px;
+  width: 82px;
+  height: 7px;
+  border-radius: 3px;
+  background: #8a5f3c;
+}
+
+/* Les deux pieds du bureau. */
+.desk::before,
+.desk::after {
+  content: '';
+  position: absolute;
+  top: 7px;
+  width: 5px;
+  height: 22px;
+  background: #5c3f29;
+}
+
+.desk::before {
+  left: 8px;
+}
+
+.desk::after {
+  right: 8px;
+}
+
+.monitor {
+  bottom: 46px;
+  left: 90px;
+  width: 42px;
+  height: 31px;
+  border: 2px solid #3a4256;
+  border-radius: 4px;
+  background: #0d1117;
+}
+
+/* Le pied de l'écran. */
+.monitor::after {
+  content: '';
+  position: absolute;
+  bottom: -5px;
+  left: 15px;
+  width: 8px;
+  height: 3px;
+  background: #3a4256;
+}
+
+.code {
+  position: absolute;
+  inset: 0;
+  display: block;
+}
+
+.keyboard {
+  bottom: 43px;
+  left: 60px;
+  width: 24px;
+  height: 3px;
+  border-radius: 2px;
+  background: #6e7689;
+}
+
+.hand {
+  bottom: 43px;
+  left: 54px;
+  width: 11px;
+  height: 7px;
+  border-radius: 4px;
+  background-color: var(--agent);
+  filter: brightness(1.35);
+}
+
+.hand.right {
+  left: 69px;
+}
+
+.scene .bubble {
+  top: 8px;
+  left: 60px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 28px;
+  padding: 0 7px;
+  border-radius: 14px 14px 14px 3px;
+  background: var(--tone, var(--border));
+  color: #0d1117;
+  font-size: 1rem;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.scene[data-state='file'] .bubble {
+  color: var(--text);
+}
+
+.scene[data-state='repos'] .bubble,
+.scene[data-state='planifie'] .bubble {
+  background: none;
+  font-size: 1.25rem;
+}
+
+/* Chaque état a son attitude. */
+.scene[data-state='travaille'] .guy {
+  animation: bob 1s ease-in-out infinite;
+}
+
+.scene[data-state='travaille'] .hand {
+  animation: type 0.3s ease-in-out infinite alternate;
+}
+
+.scene[data-state='travaille'] .hand.right {
+  animation-delay: -0.3s;
+}
+
+/* Des lignes de code qui défilent : quatre tuiles de 24 px, chacune avec un trait à une hauteur différente. */
+.scene[data-state='travaille'] .code {
+  background:
+    linear-gradient(var(--blue) 2px, transparent 2px) 4px 3px / 22px 24px,
+    linear-gradient(var(--ok) 2px, transparent 2px) 9px 9px / 18px 24px,
+    linear-gradient(var(--blue) 2px, transparent 2px) 9px 15px / 24px 24px,
+    linear-gradient(#a5b4cc 2px, transparent 2px) 4px 21px / 14px 24px;
+  background-color: #12233d;
+  background-repeat: repeat-y;
+  animation: scroll-code 1.6s steps(8) infinite;
+}
+
+.scene[data-state='travaille'] .monitor {
+  border-color: var(--blue);
+  box-shadow: 0 0 18px rgb(88 166 255 / 55%);
+}
+
+.scene[data-state='question'] .bubble {
+  animation: nudge 1.2s ease-in-out infinite;
+}
+
+.scene[data-state='question'] .code,
+.scene[data-state='pret'] .code,
+.scene[data-state='erreur'] .code {
+  background: color-mix(in srgb, var(--tone) 35%, #0d1117);
+}
+
+.scene[data-state='erreur'] .monitor {
+  border-color: var(--bad);
+}
+
+/* Prêt : les mains quittent le clavier et les bras se lèvent. */
+.scene[data-state='pret'] .hand {
+  bottom: 45px;
+  left: 21px;
+  width: 7px;
+  height: 25px;
+  transform: rotate(-32deg);
+}
+
+.scene[data-state='pret'] .hand.right {
+  left: 54px;
+  transform: rotate(32deg);
+}
+
+/* Au repos ou en pause : assoupi, yeux fermés, pièce éteinte. */
+.scene[data-state='repos'] > span:not(.bubble),
+.scene[data-state='pause'] > span:not(.bubble) {
+  opacity: 0.5;
+}
+
+.scene[data-state='repos'] .head,
+.scene[data-state='pause'] .head {
+  transform: translate(5px, 6px) rotate(18deg);
+}
+
+.scene[data-state='repos'] .head::before,
+.scene[data-state='pause'] .head::before {
+  height: 2px;
+}
+
+.scene[data-state='repos'] .bubble {
+  animation: float 2.4s ease-in-out infinite;
+}
+
+.fab {
+  position: fixed;
+  right: max(16px, calc(50% - 20rem + 16px));
+  bottom: max(16px, env(safe-area-inset-bottom));
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  background: var(--action);
+  box-shadow: 0 4px 16px rgb(31 111 235 / 55%);
+}
+
+/* La croix est dessinée : le glyphe « + » n'est jamais tout à fait centré. */
+.fab span::before,
+.fab span::after {
+  content: '';
+  position: absolute;
+  top: calc(50% - 1.5px);
+  left: calc(50% - 11px);
+  width: 22px;
+  height: 3px;
+  border-radius: 2px;
+  background: #fff;
+}
+
+.fab span::after {
+  transform: rotate(90deg);
+}
+
 /* N'apparaît qu'après une seconde : pas d'éclair au chargement ni au retour au premier plan. */
 .offline {
   color: var(--muted);
@@ -54,6 +574,41 @@ h1 {
 @keyframes appear {
   from {
     visibility: hidden;
+  }
+}
+
+@keyframes bob {
+  50% {
+    transform: translateY(-3px);
+  }
+}
+
+@keyframes type {
+  to {
+    transform: translateY(-4px);
+  }
+}
+
+/* Une tuile vers le haut. */
+@keyframes scroll-code {
+  to {
+    background-position:
+      4px -21px,
+      9px -15px,
+      9px -9px,
+      4px -3px;
+  }
+}
+
+@keyframes nudge {
+  50% {
+    transform: translateY(-4px) scale(1.08);
+  }
+}
+
+@keyframes float {
+  50% {
+    transform: translateY(-5px);
   }
 }
 

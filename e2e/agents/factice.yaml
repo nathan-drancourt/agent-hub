@@ -1,0 +1,13 @@
+# Fiche de démonstration : scripts/serveur-demo.mjs remplace __TMP__ par son dossier temporaire.
+nom: Agent factice
+couleur: "#a371f7"
+skills: []
+dossier: __TMP__/travail
+entrees:
+  - { cle: idee, libelle: "Ton idée", type: texte }
+  - { cle: format, libelle: "Format", type: choix, options: [court, long] }
+  - { cle: piece, libelle: "Pièce jointe", type: fichier }
+livrable: texte
+permissions:
+  allow: [Read]
+ecriture: __TMP__/ecriture
