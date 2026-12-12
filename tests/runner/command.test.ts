@@ -59,7 +59,7 @@ test('deny de la fiche puis refus globaux, sans doublon', () => {
   const s = { ...sheet, ecriture: null, scripts: [], permissions: { allow: ['Read'], deny: ['Bash(git push origin main)', 'WebFetch', 'Read(//proc/**)'] } };
   expect(buildClaudeArgs(s, 'id1').slice(-11)).toEqual([
     '--allowedTools', 'Read', '--disallowedTools',
-    `Bash(git push origin main),WebFetch,${REFUS}`,
+    `Bash(git push origin main),WebFetch,${REFUS.replace(',WebFetch', '')}`,
     ...MCP,
     '--settings', permissionSettings(),
     '--resume', 'id1',
