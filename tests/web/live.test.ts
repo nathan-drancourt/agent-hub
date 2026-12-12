@@ -12,6 +12,8 @@ let runs: Run[];
 let journal: Ev[];
 let calls: string[];
 let down: boolean;
+/** Réponses d’historique retenues, à libérer ou à faire échouer une par une ; null : réponse immédiate. */
+let held: { resolve: () => void; reject: (err: Error) => void }[] | null;
 
 const api: Pick<Api, 'agents' | 'runs' | 'run'> = {
   agents: async () => [agent('fake')],
@@ -23,8 +25,11 @@ const api: Pick<Api, 'agents' | 'runs' | 'run'> = {
     calls.push(`${id} ${after}`);
     if (down) throw new Error('Hub injoignable');
     const found = runs.find((r) => r.id === id);
-    if (!found) throw new ApiError('Lancement introuvable', 404);
-    return { run: found, events: journal.filter((e) => e.id > after) };
+    if (!found) throw new ApiError('Lancement introuvable', id.startsWith('long') ? 414 : 404);
+    // Comme le serveur : la réponse reflète le journal au moment de la demande.
+    const response = { run: found, events: journal.filter((e) => e.id > after) };
+    if (held) await new Promise<void>((resolve, reject) => held!.push({ resolve, reject }));
+    return response;
   },
 };
 
@@ -56,6 +61,7 @@ beforeEach(() => {
   sockets = [];
   calls = [];
   down = false;
+  held = null;
   runs = [run('r1', { updatedAt: 10 })];
   journal = [ev(1), ev(2)];
 });
@@ -194,9 +200,54 @@ test('historique en échec : la connexion est refaite et le journal redemandé',
   expect(ids(hub, 'r1')).toEqual([1, 2]);
 });
 
-test('lancement inconnu : la connexion reste en place', async () => {
+test('deux resynchronisations qui se chevauchent : aucun événement perdu', async () => {
   const hub = await started();
-  hub.loadEvents('inconnu');
+  hub.loadEvents('r1');
+  await flush();
+  last().onclose!();
+  // Les événements 3 et 4 passent pendant la coupure.
+  journal = [...journal, ev(3), ev(4)];
+  await vi.advanceTimersByTimeAsync(1000);
+  held = [];
+  await open();
+  journal = [...journal, ev(5)];
+  push({ type: 'event', runId: 'r1', event: ev(5) });
+  // Une seconde socket s’ouvre avant que la première resynchronisation ait échoué.
+  hub.wake();
+  await open();
+  const [first, second] = held;
+  held = null;
+  first!.reject(new Error('Hub injoignable'));
+  await flush();
+  second!.resolve();
+  await flush();
+  expect(ids(hub, 'r1')).toEqual([1, 2, 3, 4, 5]);
+});
+
+test('historique arrivé après un changement de socket : le journal reste à vérifier', async () => {
+  const hub = await started();
+  held = [];
+  hub.loadEvents('r1');
+  await flush();
+  last().onclose!();
+  journal = [...journal, ev(3), ev(4)];
+  await vi.advanceTimersByTimeAsync(1000);
+  await open();
+  journal = [...journal, ev(5)];
+  push({ type: 'event', runId: 'r1', event: ev(5) });
+  const [history, catchUp] = held;
+  held = null;
+  history!.resolve();
+  await flush();
+  catchUp!.reject(new Error('Hub injoignable'));
+  await vi.advanceTimersByTimeAsync(2000);
+  await open();
+  expect(ids(hub, 'r1')).toEqual([1, 2, 3, 4, 5]);
+});
+
+test.each(['inconnu', 'long'])('lancement refusé (%s) : la connexion reste en place', async (id) => {
+  const hub = await started();
+  hub.loadEvents(id);
   await flush();
   expect(hub.getState().connected).toBe(true);
   expect(sockets).toHaveLength(1);

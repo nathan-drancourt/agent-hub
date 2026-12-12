@@ -339,7 +339,10 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
 
   // Après la garde d'origine, qui couvre donc aussi l'interface. Un fichier absent donne le 404 JSON.
   const { webDir } = deps;
-  if (webDir && fs.existsSync(webDir)) void app.register(fastifyStatic, { root: path.resolve(webDir), dotfiles: 'ignore' });
+  if (webDir) {
+    if (fs.existsSync(webDir)) void app.register(fastifyStatic, { root: path.resolve(webDir), dotfiles: 'ignore' });
+    else log('Dossier de l’interface introuvable, seule l’API est servie', webDir);
+  }
 
   return app;
 }

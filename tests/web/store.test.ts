@@ -75,7 +75,7 @@ test('resync : recharge les lancements puis demande les événements après le d
   expect(state.events.r2!.map((e) => e.id)).toEqual([4]);
 });
 
-test('resync : un journal introuvable n’empêche pas les autres, une autre erreur remonte', async () => {
+test('resync : un journal refusé (4xx) n’empêche pas les autres, une autre erreur remonte', async () => {
   let state = after({ type: 'events', runId: 'perdu', events: [] }, { type: 'events', runId: 'r2', events: [] });
   const api = (status: number) => ({
     agents: async () => [],
@@ -86,7 +86,7 @@ test('resync : un journal introuvable n’empêche pas les autres, une autre err
     },
   });
   const dispatch = (action: Action) => (state = reduce(state, action));
-  await resync(api(404), state, dispatch);
+  for (const status of [404, 400, 414]) await resync(api(status), state, dispatch);
   expect(state.events.r2!.map((e) => e.id)).toEqual([7]);
   await expect(resync(api(500), state, dispatch)).rejects.toThrow('Lancement introuvable');
 });

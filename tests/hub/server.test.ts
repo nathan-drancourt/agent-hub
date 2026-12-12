@@ -421,8 +421,8 @@ function fakeWeb(): string {
   return dir;
 }
 
-const webServer = (webDir: string | null, hosts?: Set<string>) =>
-  buildServer({ runner, repo, bus, sheets, filesDir: path.join(os.tmpdir(), 'agent-hub-inutilise'), webDir, hosts });
+const webServer = (webDir: string | null, hosts?: Set<string>, log: (message: string, err: unknown) => void = () => {}) =>
+  buildServer({ runner, repo, bus, sheets, filesDir: path.join(os.tmpdir(), 'agent-hub-inutilise'), webDir, hosts, log });
 
 test('interface : index.html sur /, fichiers construits, 404 JSON ailleurs', async () => {
   const web = webServer(fakeWeb());
@@ -454,8 +454,12 @@ test('interface : couverte par la garde d’hôte', async () => {
 });
 
 test('démarre sans dossier web', async () => {
-  for (const webDir of [null, path.join(config.workRoot, 'absent')]) {
-    const web = webServer(webDir);
+  const absent = path.join(config.workRoot, 'absent');
+  for (const webDir of [null, absent]) {
+    const log = vi.fn();
+    const web = webServer(webDir, undefined, log);
+    // Un dossier demandé mais introuvable se voit dans le journal.
+    expect(log.mock.calls).toEqual(webDir === null ? [] : [[expect.stringContaining('introuvable'), absent]]);
     try {
       await web.ready();
       const home = await web.inject({ url: '/' });

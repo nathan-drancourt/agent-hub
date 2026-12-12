@@ -50,6 +50,12 @@ export function reduce(state: State, action: Action): State {
   }
 }
 
+/** Refus 4xx : propre à la requête (lien périmé ou mal formé), réessayer ne changerait rien. */
+export function isClientError(err: unknown): boolean {
+  const { status } = err as { status?: unknown };
+  return typeof status === 'number' && status >= 400 && status < 500;
+}
+
 /**
  * Rattrape ce qui a été manqué : agents et lancements, puis pour chaque journal ouvert dans `state` les
  * événements après son dernier id.
@@ -67,8 +73,8 @@ export async function resync(
       dispatch({ type: 'run', run });
       dispatch({ type: 'events', runId, events });
     } catch (err) {
-      // Lancement inconnu (lien périmé) : les autres journaux doivent quand même être complétés.
-      if ((err as { status?: unknown }).status !== 404) throw err;
+      // Un journal refusé ne doit ni priver les autres, ni faire reconnecter l'application en boucle.
+      if (!isClientError(err)) throw err;
     }
   }
 }

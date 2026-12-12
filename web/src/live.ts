@@ -1,6 +1,6 @@
 import type { Run } from '../../src/runs/repo.js';
 import type { Api } from './api.js';
-import { initialState, reduce, resync, type Action, type Ev, type State } from './store.js';
+import { initialState, isClientError, reduce, resync, type Action, type Ev, type State } from './store.js';
 
 /** La partie d'un `WebSocket` utilisée ici. */
 export type Socket = {
@@ -50,13 +50,16 @@ export function createHub(api: Pick<Api, 'agents' | 'runs' | 'run'>, openSocket:
 
   const sync = async (current: Socket): Promise<void> => {
     const journals = Object.entries(state.events).map(([id, events]) => [id, partial.has(id) ? [] : events] as const);
+    // Marqués avant toute attente : tant que le rattrapage n'a pas abouti, des événements en direct peuvent
+    // s'ajouter après le trou et le dernier id ne suffit plus, y compris pour une resynchronisation concurrente.
+    for (const [id] of journals) partial.add(id);
     try {
       await resync(api, { ...state, events: Object.fromEntries(journals) }, dispatch);
+      // Socket remplacée entre-temps : c'est à la resynchronisation suivante de conclure.
+      if (socket !== current) return;
       for (const [id] of journals) partial.delete(id);
       delay = MIN_DELAY_MS;
     } catch {
-      // Des événements en direct ont pu s'ajouter après le trou : le dernier id ne suffit plus.
-      for (const id of Object.keys(state.events)) partial.add(id);
       if (socket === current) retry();
     }
   };
@@ -112,14 +115,16 @@ export function createHub(api: Pick<Api, 'agents' | 'runs' | 'run'>, openSocket:
       if (runId in state.events && !partial.has(runId)) return;
       partial.add(runId);
       dispatch({ type: 'events', runId, events: [] });
+      const current = socket;
       api.run(runId).then(
         ({ run, events }) => {
           dispatch({ type: 'run', run });
           dispatch({ type: 'events', runId, events });
-          partial.delete(runId);
+          // Demandé hors connexion ou sur une socket remplacée depuis : des événements ont pu passer entre-temps.
+          if (current !== null && socket === current) partial.delete(runId);
         },
         (err: unknown) => {
-          if ((err as { status?: unknown }).status !== 404 && socket) retry();
+          if (!isClientError(err) && socket) retry();
         },
       );
     },
