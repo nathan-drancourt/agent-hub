@@ -1,0 +1,22 @@
+[Unit]
+Description=Agent Hub
+# HOST est l'IP Tailscale : sans Tailscale démarré, l'écoute échoue (EADDRNOTAVAIL).
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+User=agenthub
+EnvironmentFile=/etc/agent-hub/env
+# git ne doit jamais attendre un identifiant : cela bloquerait la file des lancements.
+Environment=GIT_TERMINAL_PROMPT=0
+WorkingDirectory=/opt/agent-hub
+ExecStart=/usr/bin/node dist/main.js
+Restart=on-failure
+RestartSec=10
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/agent-hub /srv/work /home/agenthub
+
+[Install]
+WantedBy=multi-user.target
