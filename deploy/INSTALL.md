@@ -1,6 +1,6 @@
 # Installer Agent Hub sur un LXC du homelab
 
-Ce guide part d'un hyperviseur vide et aboutit à un service `agent-hub` accessible uniquement par Tailscale. Les commandes s'exécutent en `root` sur le LXC, sauf mention contraire. Les valeurs entre chevrons (`<ip-tailscale>`, `<sujet-ntfy-aleatoire>`, etc.) sont à remplacer. Ne les notez jamais dans un dépôt.
+Ce guide part d'un hyperviseur vide et aboutit à un service `agent-hub` accessible uniquement par Tailscale. Les blocs `bash` s'exécutent en `root` sur le LXC et les blocs `powershell` sur votre ordinateur Windows, sauf mention contraire. Les valeurs entre chevrons (`<ip-tailscale>`, `<sujet-ntfy-aleatoire>`, etc.) sont à remplacer. Ne les notez jamais dans un dépôt.
 
 ## 1. Créer le LXC
 
@@ -18,8 +18,28 @@ Dans le conteneur, installez les paquets de base et réglez le fuseau horaire (l
 
 ```bash
 apt-get update && apt-get upgrade -y
-apt-get install -y ca-certificates curl git openssh-client nano
+apt-get install -y ca-certificates curl git openssh-client openssh-server nano
 timedatectl set-timezone Europe/Paris
+```
+
+### Autoriser l'accès SSH depuis votre ordinateur
+
+La copie de fichiers plus loin dans ce guide passe par SSH en `root` avec une clé. Sur votre ordinateur, créez une clé si vous n'en avez pas encore puis affichez sa partie publique. Si `ssh-keygen` propose d'écraser une clé existante, répondez `n` et réutilisez-la.
+
+```powershell
+ssh-keygen -t ed25519
+Get-Content $HOME\.ssh\id_ed25519.pub
+```
+
+Ouvrez la console du conteneur dans Proxmox (**Console**) et ajoutez cette clé publique aux clés autorisées de `root`.
+
+```bash
+mkdir -p /root/.ssh
+chmod 700 /root/.ssh
+cat >> /root/.ssh/authorized_keys <<'EOF'
+<cle-publique-de-votre-ordinateur>
+EOF
+chmod 600 /root/.ssh/authorized_keys
 ```
 
 ## 2. Installer Node 22
@@ -43,7 +63,13 @@ tailscale up
 tailscale ip -4
 ```
 
-Notez l'adresse affichée : c'est la valeur `<ip-tailscale>` de la suite. Dans la console d'administration Tailscale, désactivez l'expiration de clé pour cette machine afin qu'elle ne sorte pas du réseau au bout de quelques mois.
+`tailscale up` affiche un lien : ouvrez-le dans le navigateur de votre ordinateur pour autoriser la machine. L'adresse affichée par `tailscale ip -4` est la valeur `<ip-tailscale>` de la suite. Dans la console d'administration Tailscale, désactivez l'expiration de clé pour cette machine afin qu'elle ne sorte pas du réseau au bout de quelques mois.
+
+Vérifiez ensuite l'accès SSH depuis votre ordinateur. La commande doit ouvrir une session sans demander le mot de passe de `root` (la phrase secrète de votre clé peut être demandée).
+
+```powershell
+ssh root@<ip-tailscale>
+```
 
 ## 4. Créer l'utilisateur `agenthub`
 
@@ -68,17 +94,34 @@ curl -fsSL https://claude.ai/install.sh | bash
 exit
 ```
 
-`setup-token` affiche une adresse à ouvrir dans le navigateur de votre ordinateur puis fournit un jeton d'abonnement. Conservez-le dans un gestionnaire de mots de passe jusqu'à l'étape 7. Ce jeton expire : il faudra le renouveler de la même façon.
+`setup-token` affiche une adresse à ouvrir dans le navigateur de votre ordinateur. La page peut vous donner un code à recoller dans le terminal. La commande fournit ensuite un jeton d'abonnement : conservez-le dans un gestionnaire de mots de passe jusqu'à l'étape 7.
+
+Ce jeton expire. Pour le renouveler, relancez `setup-token` sous `agenthub`, remplacez la valeur de `CLAUDE_CODE_OAUTH_TOKEN` dans `/etc/agent-hub/env` puis lancez `systemctl restart agent-hub`.
 
 Le service ne connaît pas le `PATH` de `agenthub`. Le chemin absolu `/home/agenthub/.local/bin/claude` sera donc donné dans `CLAUDE_BIN`.
 
-## 6. Cloner le dépôt privé `~/.claude`
+## 6. Créer et cloner le dépôt privé `~/.claude`
 
 Ce dépôt contient les skills et les dossiers de travail des agents. Le Hub fait un `git pull` avant chaque tour puis un `git add -A`, un commit et un `git push` après.
 
-### Préparer le dépôt
+### Préparer le dépôt sur votre ordinateur
 
-Le dépôt doit être **privé** et ne contenir aucun identifiant ni secret. Placez ce `.gitignore` à sa racine avant le premier commit. Il ignore tout sauf ce qui est explicitement partagé.
+Le dépôt doit être **privé** et ne contenir aucun identifiant ni secret. Commencez par regarder si le dossier est déjà un dépôt git.
+
+```powershell
+cd $HOME\.claude
+git rev-parse --show-toplevel
+```
+
+Une erreur `not a git repository` (ou le chemin d'un dossier parent) signifie que non. Si la commande affiche le dossier `.claude` lui-même, il est déjà un dépôt : consultez `git log --stat` et `git remote -v`. Si l'historique contient un secret ou un fichier personnel, arrêtez-vous et ne poussez pas cet historique.
+
+Écrivez **d'abord** le `.gitignore`. S'il en existe déjà un, relisez-le puis remplacez son contenu.
+
+```powershell
+notepad .gitignore
+```
+
+Contenu (tout est ignoré sauf ce qui est explicitement partagé) :
 
 ```gitignore
 # Tout est ignoré par défaut (dont .credentials.json, projects/, history.jsonl, settings*.json)
@@ -98,9 +141,40 @@ Le dépôt doit être **privé** et ne contenir aucun identifiant ni secret. Pla
 **/node_modules/
 ```
 
-Un `.gitignore` n'a aucun effet sur un fichier déjà suivi. Vérifiez la liste avec `git ls-files` et relisez aussi le contenu des skills. Si un secret a déjà été commité, changez-le.
+Initialisez ensuite le dépôt. Cette commande ne détruit rien sur un dépôt existant.
 
-Les fiches fournies utilisent les skills `lk-post`, `lk-humain` et `cv-audit`. Ils doivent se trouver dans `skills/`.
+```powershell
+git init -b main
+```
+
+Seulement si le dossier était déjà un dépôt, renommez la branche et videz l'index pour que le `.gitignore` s'applique aussi aux fichiers déjà suivis. Les fichiers restent sur le disque.
+
+```powershell
+git branch -M main
+git rm -r -q --cached .
+```
+
+Indexez les fichiers puis affichez la liste.
+
+```powershell
+git add -A
+git ls-files
+git ls-files skills/lk-post skills/lk-humain skills/cv-audit
+```
+
+**Lisez toute la liste avant de continuer.** Si un identifiant, un jeton, un secret ou un fichier personnel que vous ne voulez pas envoyer y apparaît, arrêtez-vous : ni commit ni push. Retirez-le avec `git rm --cached <fichier>`, ajoutez-le au `.gitignore` puis relisez la liste. Relisez aussi le contenu des skills. Les dossiers `linkedin/` et `cv/` partent sur GitHub avec tout ce qu'ils contiennent.
+
+Les fiches fournies utilisent les skills `lk-post`, `lk-humain` et `cv-audit`. La dernière commande doit lister leurs fichiers (au moins un `SKILL.md` pour chacun). Un skill absent de `skills/` doit y être copié. Un skill qui est un lien ou qui possède son propre dossier `.git` arrive vide sur le LXC : la liste ne montre alors aucun de ses fichiers ou une seule ligne `skills/<nom>`. Dans ce cas remplacez le lien par une vraie copie (ou déplacez le dossier `.git` du skill ailleurs), lancez `git rm -r --cached skills/<nom>` si une ligne apparaissait puis `git add -A` et vérifiez à nouveau.
+
+Une fois la liste validée, créez sur GitHub un dépôt **privé** et vide (sans README) puis poussez.
+
+```powershell
+git commit -m "depot claude initial"
+git remote add origin <url-du-depot-prive>
+git push -u origin main
+```
+
+Si `origin` existe déjà, utilisez `git remote set-url origin <url-du-depot-prive>`. Si un secret a été poussé malgré tout, changez-le.
 
 ### Créer la clé de déploiement
 
@@ -181,17 +255,35 @@ Points d'attention :
 
 Le code va dans `/opt/agent-hub` et appartient à `root` : le service le lit sans pouvoir le modifier. Choisissez une des deux méthodes.
 
-**Méthode A : dépôt GitHub privé.** Publiez le projet dans un dépôt privé. Sur le LXC, créez une clé pour `root` et ajoutez-la à ce dépôt comme clé de déploiement **en lecture seule**.
+### Méthode A : dépôt GitHub privé
+
+Sur GitHub, créez un dépôt **privé** et vide. Publiez-y le projet depuis votre ordinateur.
+
+```powershell
+cd <dossier-du-projet>
+git remote add origin <url-du-depot-agent-hub>
+git push -u origin main
+```
+
+Sur le LXC, créez une clé pour `root`.
 
 ```bash
 ssh-keygen -t ed25519 -N "" -f ~/.ssh/id_ed25519 -C "agent-hub-code"
 cat ~/.ssh/id_ed25519.pub
+```
+
+Ajoutez cette clé publique au dépôt du projet comme clé de déploiement **en lecture seule** (sans cocher **Allow write access**). Clonez ensuite en comparant l'empreinte comme à l'étape 6.
+
+```bash
 git clone git@github.com:<compte>/<depot-agent-hub>.git /opt/agent-hub
 ```
 
-**Méthode B : copie par `scp`.** Sur votre ordinateur, depuis le dossier du projet, créez une archive sans `node_modules` puis envoyez-la. Cette méthode suppose un accès SSH par clé au LXC.
+### Méthode B : copie par `scp`
 
-```bash
+Sur votre ordinateur, créez une archive sans `node_modules` puis envoyez-la avec l'accès SSH préparé à l'étape 1.
+
+```powershell
+cd <dossier-du-projet>
 tar -czf ../agent-hub.tar.gz --exclude=node_modules --exclude=dist --exclude=.superpowers .
 scp ../agent-hub.tar.gz root@<ip-tailscale>:/tmp/
 ```
@@ -204,7 +296,7 @@ tar -xzf /tmp/agent-hub.tar.gz -C /opt/agent-hub --no-same-owner
 rm /tmp/agent-hub.tar.gz
 ```
 
-Construisez ensuite le serveur.
+### Construire
 
 ```bash
 cd /opt/agent-hub
@@ -229,7 +321,7 @@ Résultat attendu : le service est `active (running)` et le journal affiche `Age
 
 ## Validations à faire au premier essai
 
-Ces points ne peuvent être confirmés que sur la vraie machine. Les points 3 et 4 se font avec des lancements décrits dans la section « Vérifications ».
+Ces points ne peuvent être confirmés que sur la vraie machine.
 
 ### 1. Réenregistrer le flux de `claude`
 
@@ -245,7 +337,7 @@ head -c 600 /tmp/stream-success.jsonl
 
 Sur votre ordinateur, depuis le dossier du projet :
 
-```bash
+```powershell
 scp root@<ip-tailscale>:/tmp/stream-success.jsonl tests/fixtures/stream-success.jsonl
 npm test
 ```
@@ -258,23 +350,33 @@ Le test « session et texte final extraits » doit passer. S'il échoue, le form
 
 ### 3. Le prompt passe par l'entrée standard, y compris avec `--resume`
 
-Lancez un agent en lui demandant de poser une question :
+Lancez un agent en lui demandant de poser une question. Les commandes de cette section s'exécutent sur le LXC.
 
 ```bash
 curl -X POST http://<ip-tailscale>:8787/api/runs \
   -H "Content-Type: application/json" \
-  -d '{"agentId":"linkedin-post","input":{"idee":"Avant de rédiger, pose-moi une question sur le public visé.","format":"post"}}'
+  --data-binary @- <<'EOF'
+{"agentId":"linkedin-post","input":{"idee":"Avant de rédiger, pose-moi une question sur le public visé.","format":"post"}}
+EOF
 ```
 
-Attendez l'état `waiting_user` puis répondez avec un détail reconnaissable.
+Relevez le champ `id` de la réponse. Relancez la commande suivante jusqu'à ce que `state` vaille `waiting_user`.
+
+```bash
+curl http://<ip-tailscale>:8787/api/runs/<id>
+```
+
+Répondez alors avec un détail reconnaissable.
 
 ```bash
 curl -X POST http://<ip-tailscale>:8787/api/runs/<id>/answer \
   -H "Content-Type: application/json" \
-  -d '{"text":"Le public visé : les apiculteurs débutants."}'
+  --data-binary @- <<'EOF'
+{"text":"Le public visé : les apiculteurs débutants."}
+EOF
 ```
 
-Résultat attendu : le livrable parle bien d'apiculteurs débutants. La réponse est donc arrivée jusqu'à `claude`.
+Résultat attendu : une fois `state` à `delivered`, le livrable parle bien d'apiculteurs débutants. La réponse est donc arrivée jusqu'à `claude`.
 
 ### 4. La reprise après redémarrage
 
@@ -282,24 +384,46 @@ Pendant qu'un lancement est à l'état `running`, par exemple juste après avoir
 
 ```bash
 systemctl restart agent-hub
+curl http://<ip-tailscale>:8787/api/runs/<id>
 ```
 
-Résultat attendu : le lancement repasse par `queued` puis `running` et se termine. Un **premier** tour interrompu recommence depuis le début, car l'identifiant de session n'est enregistré qu'à la fin d'un tour. Testez aussi ce cas. Si le lancement finit en `error` avec un message `claude s'est arrêté avec le code …`, le signal d'arrêt a atteint `claude` avant la fin du serveur : ajoutez `KillMode=mixed` dans la section `[Service]` de l'unité.
+Résultat attendu : le lancement repasse par `queued` puis `running` et se termine. Un **premier** tour interrompu recommence depuis le début, car l'identifiant de session n'est enregistré qu'à la fin d'un tour. Testez aussi ce cas.
+
+L'unité contient `KillMode=mixed` : à l'arrêt seul le serveur reçoit le signal, puis systemd arrête `claude` une fois le serveur sorti. Le lancement ne doit donc pas finir en `error`. S'il le fait, relevez son champ `error` et le journal (`journalctl -u agent-hub`).
+
+Un arrêt pendant une opération git peut laisser un verrou. Si la synchronisation échoue après un redémarrage (`Synchro de ~/.claude impossible`), vérifiez d'abord qu'aucun processus git ne tourne.
+
+```bash
+pgrep -u agenthub -a git
+```
+
+Si cette commande n'affiche rien, supprimez le verrou resté en place.
+
+```bash
+rm /home/agenthub/.claude/.git/index.lock
+```
 
 ### 5. L'écriture dans `~/.claude`
 
 Claude Code peut protéger les dossiers `.claude` contre l'écriture même lorsque `Write` est autorisé. Si les événements d'un lancement montrent un refus d'écriture sous `~/.claude`, les permissions ou l'emplacement des dossiers de travail des agents sont à revoir.
 
-Après une correction du code, recopiez-le sur le LXC puis relancez `npm ci && npm run build && systemctl restart agent-hub` dans `/opt/agent-hub`.
+### Appliquer une correction
+
+Après une correction du code, mettez à jour `/opt/agent-hub`. Avec la méthode A, poussez la correction puis lancez `git pull` dans ce dossier. Avec la méthode B, refaites l'archive et son extraction. Reconstruisez ensuite.
+
+```bash
+cd /opt/agent-hub
+npm ci && npm run build && systemctl restart agent-hub
+```
 
 ## Vérifications
 
 ### Accès depuis le téléphone
 
-Activez Tailscale sur le téléphone puis ouvrez `http://<ip-tailscale>:8787/api/agents` dans le navigateur. Depuis un ordinateur du même réseau Tailscale :
+Activez Tailscale sur le téléphone puis ouvrez `http://<ip-tailscale>:8787/api/agents` dans le navigateur. Faites le même essai depuis votre ordinateur connecté à Tailscale. Sous Windows écrivez bien `curl.exe`, car `curl` désigne une autre commande dans PowerShell 5.1.
 
-```bash
-curl http://<ip-tailscale>:8787/api/agents
+```powershell
+curl.exe http://<ip-tailscale>:8787/api/agents
 ```
 
 Résultat attendu : la liste contient `linkedin-post`, `cv-audit` et `fake`.
@@ -308,13 +432,17 @@ Le Hub ne demande aucune authentification. Tout appareil de votre réseau Tailsc
 
 ### Essai réel
 
-Lancez `linkedin-post` avec une vraie idée.
+Lancez `linkedin-post` avec une vraie idée, depuis le LXC.
 
 ```bash
 curl -X POST http://<ip-tailscale>:8787/api/runs \
   -H "Content-Type: application/json" \
-  -d '{"agentId":"linkedin-post","input":{"idee":"<votre idée>","format":"post"}}'
+  --data-binary @- <<'EOF'
+{"agentId":"linkedin-post","input":{"idee":"<votre idée>","format":"post"}}
+EOF
 ```
+
+Les apostrophes sont acceptées dans l'idée. Les guillemets droits (`"`) restent interdits à l'intérieur du texte, tout comme les barres obliques inverses et les retours à la ligne.
 
 Relevez le champ `id` de la réponse puis suivez le lancement.
 
@@ -342,11 +470,11 @@ hostname -I
 
 Résultat attendu : une seule ligne avec `<ip-tailscale>:8787`, sans `0.0.0.0`, `*` ni adresse du réseau local.
 
-Depuis une machine hors Tailscale (ou avec Tailscale désactivé), testez les deux adresses.
+Depuis une machine hors Tailscale (ou avec Tailscale désactivé), testez les deux adresses. Sous Linux ou macOS la commande s'appelle `curl`.
 
-```bash
-curl --max-time 5 http://<ip-tailscale>:8787/api/agents
-curl --max-time 5 http://<ip-locale-du-lxc>:8787/api/agents
+```powershell
+curl.exe --max-time 5 http://<ip-tailscale>:8787/api/agents
+curl.exe --max-time 5 http://<ip-locale-du-lxc>:8787/api/agents
 ```
 
-Résultat attendu : les deux commandes échouent (délai dépassé ou connexion refusée).
+Résultat attendu : les deux commandes échouent avec un délai dépassé (`curl: (28)`) ou une connexion refusée (`curl: (7)`). Une erreur portant sur un paramètre signifie que le test n'a pas eu lieu.

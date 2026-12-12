@@ -13,6 +13,8 @@ WorkingDirectory=/opt/agent-hub
 ExecStart=/usr/bin/node dist/main.js
 Restart=on-failure
 RestartSec=10
+# Seul le serveur reçoit SIGTERM : claude n'est arrêté qu'ensuite et le lancement reste à reprendre.
+KillMode=mixed
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
