@@ -42,7 +42,7 @@ const REFUS = [
   'Read(//proc/**)', 'Read(//etc/agent-hub/**)', 'Read(~/.ssh/**)', 'Read(~/.claude.json)', 'Read(~/.claude/.credentials*)',
   'Read(//dev/**)', 'Read(//srv/work/**)',
   'Edit(~/.claude/skills/**)', 'Edit(~/.claude/CLAUDE.md)', 'Edit(~/.claude/settings.json)',
-  'Agent', 'Task',
+  'Agent', 'Task', 'WebFetch', 'WebSearch',
 ].join(',');
 const MCP = ['--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}'];
 

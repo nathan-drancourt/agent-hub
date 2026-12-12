@@ -34,6 +34,8 @@ const GLOBAL_DENY = [
   'Edit(~/.claude/settings.json)',
   'Agent',
   'Task',
+  'WebFetch',
+  'WebSearch',
 ];
 
 /** Aucun serveur MCP : ni ceux de la configuration utilisateur ni ceux d'un projet. */
