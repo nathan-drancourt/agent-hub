@@ -29,6 +29,7 @@ const GLOBAL_DENY = [
   'Read(~/.claude/.credentials*)',
   'Read(//dev/**)',
   'Read(//srv/work/**)',
+  'Read(//var/lib/agent-hub/hub.db*)',
   'Edit(~/.claude/skills/**)',
   'Edit(~/.claude/CLAUDE.md)',
   'Edit(~/.claude/settings.json)',

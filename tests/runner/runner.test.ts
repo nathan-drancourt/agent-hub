@@ -71,6 +71,7 @@ beforeEach(() => {
     agentsDir: 'agents',
     workRoot: fs.mkdtempSync(path.join(os.tmpdir(), 'agent-hub-work-')),
     claudeHome: os.tmpdir(),
+    filesDir: path.join(os.tmpdir(), 'agent-hub-inutilise'),
     claudeBin: 'claude',
     maxConcurrent: 1,
     ntfyUrl: null,

@@ -7,12 +7,22 @@ import type { Bus, HubEvent } from '../bus.js';
 import type { Runner } from '../runner/runner.js';
 import type { Run, RunRepo } from '../runs/repo.js';
 import { IllegalTransition, type RunState } from '../runs/state.js';
+import {
+  listDeliverables,
+  readDeliverable,
+  saveUpload,
+  UnsupportedFileType,
+  UPLOAD_MAX_BYTES,
+  uploadPath,
+} from './files.js';
 
 export type ServerDeps = {
   runner: Runner;
   repo: RunRepo;
   bus: Bus;
   sheets: Map<string, AgentSheet>;
+  /** Dossier des pièces jointes. */
+  filesDir: string;
   /** Noms d’hôte acceptés (minuscules, sans port) dans `Host` et `Origin` ; absent : pas de contrôle. */
   hosts?: ReadonlySet<string>;
   /** Journal des erreurs internes ; stderr par défaut (journald en production). */
@@ -85,6 +95,13 @@ function parse<T>(schema: z.ZodType<T>, value: unknown): T {
   return res.data;
 }
 
+/** `Content-Disposition` d'un téléchargement : nom de repli en ASCII et nom exact (RFC 5987). */
+function attachment(name: string): string {
+  const ascii = name.replace(/[^\x20-\x7e]|["\\]/g, '_');
+  const exact = encodeURIComponent(name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+  return `attachment; filename="${ascii}"; filename*=UTF-8''${exact}`;
+}
+
 /** Vérifie que l'entrée correspond exactement aux `entrees` déclarées par la fiche. */
 function checkInput(sheet: AgentSheet, input: Record<string, string>): void {
   const declared = new Set(sheet.entrees.map((e) => e.cle));
@@ -101,8 +118,20 @@ function checkInput(sheet: AgentSheet, input: Record<string, string>): void {
   }
 }
 
+/** Remplace l'identifiant de chaque entrée « fichier » par le chemin absolu de la pièce jointe. */
+function resolveFiles(sheet: AgentSheet, input: Record<string, string>, filesDir: string): Record<string, string> {
+  const resolved = { ...input };
+  for (const { cle, type } of sheet.entrees) {
+    if (type !== 'fichier') continue;
+    const file = uploadPath(filesDir, input[cle]!);
+    if (file === null) throw new ApiError(400, `Entrée invalide : ${cle}`);
+    resolved[cle] = file;
+  }
+  return resolved;
+}
+
 export function buildServer(deps: ServerDeps): FastifyInstance {
-  const { runner, repo, bus, sheets } = deps;
+  const { runner, repo, bus, sheets, filesDir } = deps;
   const log = deps.log ?? ((message: string, err: unknown) => console.error(message, err));
   const app = Fastify({
     logger: false,
@@ -159,6 +188,11 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     if (!run) throw new ApiError(404, 'Lancement introuvable');
     return run;
   };
+  /** Dossier où chercher les fichiers livrés d'un lancement ; null si son agent n'en livre pas. */
+  const deliverables = (run: Run): string | null => {
+    const sheet = sheets.get(run.agentId);
+    return sheet?.livrable === 'fichier' ? sheet.ecriture : null;
+  };
   const readText = (body: unknown): string => {
     const { text } = parse(textBody, body);
     if (text.trim() === '') throw new ApiError(400, 'Le texte est vide');
@@ -195,7 +229,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
       const sheet = sheets.get(agentId);
       if (!sheet) throw new ApiError(404, `Agent inconnu : ${agentId}`);
       checkInput(sheet, input);
-      return reply.code(201).send(runner.enqueue(agentId, input));
+      return reply.code(201).send(runner.enqueue(agentId, resolveFiles(sheet, input, filesDir)));
     });
 
     api.get('/api/runs', async (req) => {
@@ -213,6 +247,28 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
       const { after } = parse(z.object({ after: z.string().regex(/^\d+$/).optional() }), req.query);
       const run = findRun(id);
       return { run, events: repo.events(id, after === undefined ? 0 : Number(after)) };
+    });
+
+    api.get('/api/runs/:id/files', async (req) => {
+      const { id } = parse(idParams, req.params);
+      const run = findRun(id);
+      const dir = deliverables(run);
+      return dir === null ? [] : listDeliverables(dir, run.createdAt);
+    });
+
+    api.get('/api/runs/:id/files/download', async (req, reply) => {
+      const { id } = parse(idParams, req.params);
+      const run = findRun(id);
+      const { name } = parse(z.object({ name: z.string() }), req.query);
+      const dir = deliverables(run);
+      const data = dir === null ? null : readDeliverable(dir, run.createdAt, name);
+      if (data === null) throw new ApiError(404, 'Fichier introuvable');
+      // Jamais affiché par le navigateur : un livrable HTML s'exécuterait avec l'origine du Hub.
+      return reply
+        .header('content-disposition', attachment(name.split('/').at(-1)!))
+        .header('x-content-type-options', 'nosniff')
+        .type('application/octet-stream')
+        .send(data);
     });
 
     api.post('/api/runs/:id/answer', async (req) => {
@@ -251,6 +307,28 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
       const { id } = parse(idParams, req.params);
       findRun(id);
       return runner.retry(id);
+    });
+  });
+
+  // Contexte à part : seul l'envoi de pièces jointes accepte des octets bruts, et rien d'autre.
+  void app.register(async (files) => {
+    files.removeAllContentTypeParsers();
+    files.addContentTypeParser(
+      'application/octet-stream',
+      { parseAs: 'buffer', bodyLimit: UPLOAD_MAX_BYTES },
+      (_req, body, done) => done(null, body),
+    );
+    files.post('/api/files', async (req, reply) => {
+      const { name } = parse(z.object({ name: z.string().min(1) }), req.query);
+      if (!Buffer.isBuffer(req.body)) throw invalid();
+      try {
+        return reply.code(201).send(saveUpload(filesDir, name, req.body));
+      } catch (err) {
+        if (err instanceof UnsupportedFileType) {
+          throw new ApiError(400, 'Type de fichier non pris en charge (PDF, texte ou image)');
+        }
+        throw err;
+      }
     });
   });
 

@@ -84,7 +84,7 @@ export async function start(env: Record<string, string | undefined>, overrides: 
       setTimer,
     });
     attachNotifier(bus, sheets, config.ntfyUrl, undefined, config.publicUrl);
-    const app = buildServer({ runner, repo, bus, sheets, hosts: allowedHosts(config) });
+    const app = buildServer({ runner, repo, bus, sheets, filesDir: config.filesDir, hosts: allowedHosts(config) });
     try {
       await app.listen({ host: config.host, port: config.port });
     } catch (err) {

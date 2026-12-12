@@ -40,7 +40,7 @@ test('prompt initial', () =>
 
 const REFUS = [
   'Read(//proc/**)', 'Read(//etc/agent-hub/**)', 'Read(~/.ssh/**)', 'Read(~/.claude.json)', 'Read(~/.claude/.credentials*)',
-  'Read(//dev/**)', 'Read(//srv/work/**)',
+  'Read(//dev/**)', 'Read(//srv/work/**)', 'Read(//var/lib/agent-hub/hub.db*)',
   'Edit(~/.claude/skills/**)', 'Edit(~/.claude/CLAUDE.md)', 'Edit(~/.claude/settings.json)',
   'Agent', 'Task', 'WebFetch', 'WebSearch', 'Monitor', 'PowerShell', 'Workflow', 'Artifact',
 ].join(',');

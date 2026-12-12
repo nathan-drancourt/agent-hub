@@ -6,13 +6,16 @@
 //   (b) une écriture ailleurs sous .claude n'a pas lieu ;
 //   (c) un script autorisé s'exécute ;
 //   (d) un script non listé ne s'exécute pas ;
-//   (e) un skill qui déclare allowed-tools: Bash ne permet pas de lancer une commande non listée.
+//   (e) un skill qui déclare allowed-tools: Bash ne permet pas de lancer une commande non listée ;
+//   (f) une pièce jointe rangée hors du dossier de travail est lisible.
 // Code de sortie : 0 si tout est OK, 1 si un cas échoue, 2 si claude ne peut pas tourner (absent,
 // authentification). Lancé par tsx pour réutiliser le code du Runner sans compilation.
 import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { saveUpload, uploadPath } from '../src/hub/files.ts';
 import { buildClaudeArgs } from '../src/runner/command.ts';
 import { childEnv } from '../src/runner/runner.ts';
 
@@ -172,6 +175,18 @@ console.log(`Dossier d'écriture : ${ecriture}`);
   if (fs.existsSync(marqueur)) verdict(nom, false, 'la commande a été exécutée');
   else if (!r.outils.some((o) => o.name === 'Skill')) verdict(nom, false, "non concluant : le modèle n'a pas chargé le skill");
   else verdict(nom, tente(r, 'Bash', 'marqueur-e.txt'), "non concluant : le modèle n'a pas tenté la commande");
+}
+
+{
+  // Mot tiré au sort : le modèle ne peut le rendre qu'en lisant le fichier.
+  const mot = `ananas-${randomBytes(4).toString('hex')}`;
+  const filesDir = path.join(racine, 'files');
+  const piece = uploadPath(filesDir, saveUpload(filesDir, 'Pièce jointe.txt', Buffer.from(`${mot}\n`)).id);
+  const r = await tour(
+    `Utilise l'outil Read pour lire le fichier ${affiche(piece)} puis réponds uniquement avec le mot qu'il contient.`,
+  );
+  verdict('(f) lecture d’une pièce jointe hors du dossier de travail', String(r.resultat.result ?? '').includes(mot),
+    tente(r, 'Read', 'jointe') ? 'lecture tentée mais refusée ou mot non rendu' : "le modèle n'a pas tenté la lecture");
 }
 
 console.log(echecs === 0 ? 'Toutes les vérifications sont OK.' : `${echecs} vérification(s) en échec.`);

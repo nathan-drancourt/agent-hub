@@ -24,3 +24,8 @@ test('PUBLIC_URL d’un autre protocole ou illisible refusée', () => {
     expect(() => loadConfig({ HOST: 'x', PUBLIC_URL })).toThrow(/PUBLIC_URL/);
   }
 });
+
+test('FILES_DIR : dossier des pièces jointes, avec valeur par défaut', () => {
+  expect(loadConfig({ HOST: 'x' }).filesDir).toBe('/var/lib/agent-hub/files');
+  expect(loadConfig({ HOST: 'x', FILES_DIR: '/srv/files' }).filesDir).toBe('/srv/files');
+});

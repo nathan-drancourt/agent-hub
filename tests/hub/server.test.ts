@@ -59,6 +59,7 @@ beforeEach(() => {
     agentsDir: 'agents',
     workRoot: fs.mkdtempSync(path.join(os.tmpdir(), 'agent-hub-work-')),
     claudeHome: os.tmpdir(),
+    filesDir: path.join(os.tmpdir(), 'agent-hub-inutilise'),
     claudeBin: 'claude',
     maxConcurrent: 1,
     ntfyUrl: null,
@@ -67,7 +68,7 @@ beforeEach(() => {
   };
   // Les minuteurs (tick périodique, délai) ne se déclenchent jamais : les tests restent rapides et déterministes.
   runner = new Runner({ repo, sheets, config, spawn, now: () => NOW, setTimer: () => 0 });
-  app = buildServer({ runner, repo, bus, sheets });
+  app = buildServer({ runner, repo, bus, sheets, filesDir: path.join(os.tmpdir(), 'agent-hub-inutilise') });
 });
 
 afterEach(async () => {
@@ -284,7 +285,7 @@ test('erreur interne : 500 en français et journalisée', async () => {
     throw panne;
   };
   const log = vi.fn();
-  const broken = buildServer({ runner, repo: brokenRepo, bus, sheets, log });
+  const broken = buildServer({ runner, repo: brokenRepo, bus, sheets, filesDir: path.join(os.tmpdir(), 'agent-hub-inutilise'), log });
   try {
     const res = await broken.inject({ method: 'GET', url: '/api/runs' });
     expect(res.statusCode).toBe(500);
@@ -317,7 +318,7 @@ test('agents : ni permissions, ni dossiers, ni scripts', async () => {
 const REFUS = { erreur: 'Hôte non autorisé' };
 
 test('hôte ou origine inconnus refusés', async () => {
-  const garde = buildServer({ runner, repo, bus, sheets, hosts: new Set(['hub.example.ts.net', '127.0.0.1']) });
+  const garde = buildServer({ runner, repo, bus, sheets, filesDir: path.join(os.tmpdir(), 'agent-hub-inutilise'), hosts: new Set(['hub.example.ts.net', '127.0.0.1']) });
   const appel = (method: 'GET' | 'POST', headers: Record<string, string>) =>
     garde.inject({ method, url: '/api/runs', headers, payload: method === 'POST' ? { agentId: 'fake', input: { idee: 'x' } } : undefined });
   try {
@@ -344,7 +345,7 @@ test('hôte ou origine inconnus refusés', async () => {
 });
 
 test('hôte ou origine inconnus : upgrade WebSocket refusé', async () => {
-  const garde = buildServer({ runner, repo, bus, sheets, hosts: new Set(['127.0.0.1']) });
+  const garde = buildServer({ runner, repo, bus, sheets, filesDir: path.join(os.tmpdir(), 'agent-hub-inutilise'), hosts: new Set(['127.0.0.1']) });
   await garde.listen({ port: 0, host: '127.0.0.1' });
   const { port } = garde.server.address() as { port: number };
   /** Statut HTTP de la réponse à l'upgrade : 101 si la socket s'ouvre. */

@@ -9,6 +9,8 @@ export type Config = {
   agentsDir: string;
   workRoot: string;
   claudeHome: string;
+  /** Pièces jointes, hors du dépôt ~/.claude. */
+  filesDir: string;
   claudeBin: string;
   maxConcurrent: 1 | 2;
   ntfyUrl: string | null;
@@ -41,6 +43,7 @@ const schema = z.object({
   WORK_ROOT: texte('/srv/work'),
   CLAUDE_HOME: texte(path.join(os.homedir(), '.claude')),
   CLAUDE_BIN: texte('claude'),
+  FILES_DIR: texte('/var/lib/agent-hub/files'),
   MAX_CONCURRENT: entier('MAX_CONCURRENT', 1, 2, 1),
   NTFY_URL: z.url({ error: 'NTFY_URL doit être une URL valide' }).optional(),
   PUBLIC_URL: z
@@ -68,6 +71,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     agentsDir: e.AGENTS_DIR,
     workRoot: e.WORK_ROOT,
     claudeHome: e.CLAUDE_HOME,
+    filesDir: e.FILES_DIR,
     claudeBin: e.CLAUDE_BIN,
     maxConcurrent: e.MAX_CONCURRENT as 1 | 2,
     ntfyUrl: e.NTFY_URL ?? null,

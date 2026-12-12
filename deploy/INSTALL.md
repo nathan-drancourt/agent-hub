@@ -233,6 +233,7 @@ AGENTS_DIR=/opt/agent-hub/agents
 WORK_ROOT=/srv/work
 CLAUDE_HOME=/home/agenthub/.claude
 CLAUDE_BIN=/home/agenthub/.local/bin/claude
+FILES_DIR=/var/lib/agent-hub/files
 MAX_CONCURRENT=1
 QUOTA_RETRY_MINUTES=30
 NTFY_URL=https://ntfy.sh/<sujet-ntfy-aleatoire>
@@ -251,6 +252,7 @@ Points d'attention :
 
 - **Ne définissez jamais `ANTHROPIC_API_KEY`.** L'usage doit rester sur l'abonnement. Le Runner retire aussi cette variable avant de lancer `claude`.
 - `NTFY_URL` ne doit pas contenir de `utilisateur:motdepasse`.
+- `FILES_DIR` reçoit les pièces jointes envoyées aux agents (PDF, texte ou image, 10 Mo au plus) ; sa valeur par défaut est `/var/lib/agent-hub/files`. Le Hub crée le dossier au premier envoi et ne l'efface jamais : videz-le à la main s'il grossit. Gardez-le hors de `~/.claude`, sinon les pièces jointes partiraient sur GitHub. S'il sort de `/var/lib/agent-hub`, ajoutez-le à `ReadWritePaths` dans l'unité systemd.
 - `MAX_CONCURRENT` vaut 1 ou 2. Une valeur supérieure empêche le démarrage.
 
 ## 8. Copier le code et construire
@@ -412,13 +414,13 @@ Claude Code protège les dossiers `.claude` : en mode `-p` il y refuse les écri
 
 Le même hook verrouille aussi les outils pour toutes les fiches. Un agent ne peut charger que les skills de sa fiche (champ `skills`), et un skill qui déclare `allowed-tools` n'ouvre ni Bash ni l'écriture au-delà de ces règles. Une fiche sans `ecriture` n'a ni écriture ni Bash. Les sous-agents et les serveurs MCP sont désactivés.
 
-Faites cette vérification **avant le premier vrai lancement**, sous `agenthub` et avec l'environnement du service. Elle lance le vrai `claude` avec le modèle `haiku` pour cinq tours courts sur l'abonnement.
+Faites cette vérification **avant le premier vrai lancement**, sous `agenthub` et avec l'environnement du service. Elle lance le vrai `claude` avec le modèle `haiku` pour six tours courts sur l'abonnement.
 
 ```bash
 ( set -a; . /etc/agent-hub/env; set +a; cd /opt/agent-hub && su agenthub -c 'npm run verifier-permissions' )
 ```
 
-Résultat attendu : cinq lignes `OK` (écriture dans le dossier autorisé, écriture refusée ailleurs sous `.claude`, script autorisé exécuté, script non listé refusé, commande refusée malgré un skill qui déclare `allowed-tools: Bash`) puis `Toutes les vérifications sont OK.`
+Résultat attendu : six lignes `OK` (écriture dans le dossier autorisé, écriture refusée ailleurs sous `.claude`, script autorisé exécuté, script non listé refusé, commande refusée malgré un skill qui déclare `allowed-tools: Bash`, lecture d'une pièce jointe hors du dossier de travail) puis `Toutes les vérifications sont OK.`
 
 - `ÉCHEC : authentification de claude refusée` signifie que rien n'a été vérifié : le jeton `CLAUDE_CODE_OAUTH_TOKEN` est absent ou expiré (voir l'étape 5).
 - Une ligne `non concluant` signifie que le modèle n'a pas tenté l'action demandée : relancez la commande.
