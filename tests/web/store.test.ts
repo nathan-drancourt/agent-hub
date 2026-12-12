@@ -93,3 +93,9 @@ test('resync : un journal refusé (4xx) n’empêche pas les autres, une autre e
     await expect(resync(api(status), state, dispatch)).rejects.toThrow('Lancement introuvable');
   }
 });
+
+test('loaded : faux tant que le Hub n’a pas répondu, même sans aucune fiche', () => {
+  expect(initialState.loaded).toBe(false);
+  expect(after({ type: 'connected', connected: true }).loaded).toBe(false);
+  expect(after({ type: 'loaded', agents: [], runs: [] }).loaded).toBe(true);
+});

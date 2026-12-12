@@ -15,18 +15,18 @@ const LABELS: Record<RoomState, string> = {
 };
 
 /** Le bureau : une pièce par agent, qui mène à son détail. */
-export function Office({ agents, runs }: { agents: AgentView[]; runs: Run[] }) {
+export function Office({ agents, runs, loaded }: { agents: AgentView[]; runs: Run[]; loaded: boolean }) {
   return (
     <section aria-labelledby="bureau">
       <h2 id="bureau" className="section-title">
         Le bureau
       </h2>
-      {agents.length === 0 && <p className="empty">Chargement du bureau…</p>}
+      {agents.length === 0 && <p className="empty">{loaded ? 'Aucun agent pour l’instant' : 'Chargement du bureau…'}</p>}
       <ul className="office">
         {agents.map((agent) => {
           const state = roomState(agent, runs);
           // Un agent planifié affiche son prochain rendez-vous plutôt que le mot « planifié ».
-          const label = state === 'planifie' ? (agent.planification ?? LABELS.planifie) : LABELS[state];
+          const label = state === 'planifie' ? `${LABELS.planifie} : ${agent.planification}` : LABELS[state];
           return (
             <li key={agent.id}>
               <a

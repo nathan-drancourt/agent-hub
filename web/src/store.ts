@@ -11,6 +11,8 @@ export type State = {
   /** Journaux ouverts, par lancement, triés par id d'événement. */
   events: Record<string, Ev[]>;
   connected: boolean;
+  /** Le Hub a répondu au moins une fois : une liste vide est alors une vraie liste vide. */
+  loaded: boolean;
 };
 
 export type Action =
@@ -19,7 +21,7 @@ export type Action =
   | { type: 'events'; runId: string; events: Ev[] }
   | { type: 'connected'; connected: boolean };
 
-export const initialState: State = { agents: [], runs: {}, events: {}, connected: false };
+export const initialState: State = { agents: [], runs: {}, events: {}, connected: false, loaded: false };
 
 /** Fusionne des lancements : une version plus ancienne (réponse HTTP en retard) n'écrase rien. */
 function mergeRuns(current: Record<string, Run>, incoming: Run[]): Record<string, Run> {
@@ -34,7 +36,7 @@ function mergeRuns(current: Record<string, Run>, incoming: Run[]): Record<string
 export function reduce(state: State, action: Action): State {
   switch (action.type) {
     case 'loaded':
-      return { ...state, agents: action.agents, runs: mergeRuns(state.runs, action.runs) };
+      return { ...state, loaded: true, agents: action.agents, runs: mergeRuns(state.runs, action.runs) };
     case 'run':
       return { ...state, runs: mergeRuns(state.runs, [action.run]) };
     case 'events': {

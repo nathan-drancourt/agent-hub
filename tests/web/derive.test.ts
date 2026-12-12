@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import type { RunState } from '../../src/runs/state.js';
-import { eventLine, quotaBanner, roomState, todo } from '../../web/src/derive.js';
+import { eventLine, excerpt, quotaBanner, roomState, todo } from '../../web/src/derive.js';
 import { agent, ev, run } from './fabriques.js';
 
 test('pièce : question > travaille > pret > erreur > pause > file > planifie > repos', () => {
@@ -86,4 +86,13 @@ test('texte de l’agent : première ligne, raccourcie', () => {
   expect(eventLine(ev(1, 'text', { text: '\n  Je prépare trois accroches.\nSuite' }))).toBe('Je prépare trois accroches.');
   expect(eventLine(ev(1, 'text', { text: 'a'.repeat(500) }))).toBe(`${'a'.repeat(119)}…`);
   expect(eventLine(ev(1, 'text', { text: '   ' }))).toBeNull();
+});
+
+test('extrait d’une carte : question entre guillemets, erreur, et au plus 200 caractères', () => {
+  expect(excerpt(run('q', { state: 'waiting_user', outcomeText: 'Infra ?' }))).toBe('« Infra ? »');
+  expect(excerpt(run('d', { state: 'delivered', outcomeText: 'Post' }))).toBe('Post');
+  expect(excerpt(run('e', { state: 'error' }))).toBe('Le lancement a échoué');
+  const long = excerpt(run('d', { state: 'delivered', outcomeText: 'a'.repeat(5000) }));
+  expect(long).toBe(`${'a'.repeat(199)}…`);
+  expect(excerpt(run('q', { state: 'waiting_user', outcomeText: 'a'.repeat(5000) }))).toBe(`« ${'a'.repeat(199)}… »`);
 });

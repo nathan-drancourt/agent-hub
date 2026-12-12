@@ -33,6 +33,17 @@ export function todo(runs: Run[]): Run[] {
 
 const TEXT_MAX = 120;
 
+const EXCERPT_MAX = 200;
+
+const clip = (text: string, max: number): string => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
+
+/** Texte d'une carte « À traiter » : un livrable peut être très long, la carte n'en montre que le début. */
+export function excerpt(run: Run): string {
+  if (run.state === 'error') return clip(run.error ?? 'Le lancement a échoué', EXCERPT_MAX);
+  const text = clip(run.outcomeText ?? '', EXCERPT_MAX);
+  return run.state === 'waiting_user' ? `« ${text} »` : text;
+}
+
 const asText = (value: unknown): string => (typeof value === 'string' ? value : '');
 
 const basename = (file: string): string => file.split(/[\\/]/).at(-1)!;
@@ -62,7 +73,7 @@ export function eventLine({ kind, payload }: Ev): string | null {
     case 'text': {
       const first = asText(payload.text).trim().split('\n')[0]!.trim();
       if (first === '') return null;
-      return first.length > TEXT_MAX ? `${first.slice(0, TEXT_MAX - 1)}…` : first;
+      return clip(first, TEXT_MAX);
     }
     case 'system': {
       const error = asText(payload.runnerError) || asText(payload.afterRunError);

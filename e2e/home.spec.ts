@@ -108,3 +108,43 @@ test('l’action de la carte suivante se voit et une nouvelle question arrive en
   await expect(cartes).toHaveCount(3);
   await expect(carte(page, 'Infra ou support ?')).toBeInViewport({ ratio: 1 });
 });
+
+test('un double appui sur Valider ne valide qu’un seul livrable', async ({ page, request }) => {
+  const ids = [(await lancer(request, 'SCENARIO=livrable')).id, (await lancer(request, 'SCENARIO=livrable')).id];
+  await page.goto('/');
+  const cartes = page.getByRole('region', { name: /À traiter/ }).getByRole('listitem');
+  await expect(cartes).toHaveCount(2);
+  const bouton = cartes.first().getByRole('button', { name: 'Valider' });
+  await expect(bouton).toBeEnabled();
+  const box = (await bouton.boundingBox())!;
+  const appui = () => page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+  await appui();
+  // La carte suivante a pris la place : le second appui du doigt tombe sur son bouton.
+  await expect(cartes).toHaveCount(1);
+  await appui();
+  await page.waitForTimeout(1000);
+  const etats = await Promise.all(
+    ids.map(async (id) => ((await (await request.get(`/api/runs/${id}`)).json()) as { run: Run }).run.state),
+  );
+  expect(etats.sort()).toEqual(['delivered', 'validated']);
+  // Passé ce délai, la carte restante se valide normalement.
+  await appui();
+  await expect(cartes).toHaveCount(0);
+});
+
+/** Remplace la liste des fiches du Hub de démonstration. */
+const fiches = (page: Page, liste: unknown[]) => page.route('**/api/agents', (route) => route.fulfill({ json: liste }));
+
+test('sans aucune fiche, le bureau le dit au lieu de charger sans fin', async ({ page }) => {
+  await fiches(page, []);
+  await page.goto('/');
+  await expect(page.getByText('Aucun agent pour l’instant')).toBeVisible();
+  await expect(page.getByText('Chargement du bureau…')).toHaveCount(0);
+});
+
+test('un agent planifié annonce son rendez-vous', async ({ page }) => {
+  const veille = { id: 'veille', nom: 'Veille', couleur: '#39c5cf', skills: [], entrees: [], livrable: 'texte' };
+  await fiches(page, [{ ...veille, planification: 'lundi 8 h' }]);
+  await page.goto('/');
+  await expect(page.getByRole('link', { name: /^Veille,/ })).toHaveAccessibleName('Veille, planifié : lundi 8 h');
+});
