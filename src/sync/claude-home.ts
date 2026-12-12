@@ -40,15 +40,24 @@ export const createGit = (timeoutMs = GIT_TIMEOUT_MS): GitExec => args =>
 
 const defaultGit: GitExec = createGit();
 
-export async function syncPull(dir: string, git: GitExec = defaultGit): Promise<void> {
+export async function syncPull(dir: string, git: GitExec = defaultGit, secrets: string[] = []): Promise<void> {
   const fetch = await git(['-C', dir, 'fetch']);
   if (fetch.code !== 0) throw new SyncError(PULL_FAILED);
+  // Distant inchangé : rien à récupérer. Le rebase refuserait un arbre modifié même sans rien à rejouer.
+  if ((await countCommits(dir, 'HEAD..@{u}', git, PULL_FAILED)) === 0) return;
   // Sans commit local à rejouer, une avance rapide donne le même résultat que le rebase et tolère les fichiers
   // restés modifiés (tour interrompu, secret détecté) que le rebase refuserait à chaque tour.
   if ((await countCommits(dir, '@{u}..HEAD', git, PULL_FAILED)) === 0) {
     const merge = await git(['-C', dir, 'merge', '--ff-only', '@{u}']);
     if (merge.code !== 0) throw new SyncError(PULL_FAILED);
     return;
+  }
+  // Historiques divergents : le rebase refuse un arbre modifié. Les changements en attente sont d'abord
+  // commités par le même chemin que syncPush, contrôle des secrets compris.
+  const status = await git(['-C', dir, 'status', '--porcelain']);
+  if (status.code !== 0) throw new SyncError(PULL_FAILED);
+  if (status.stdout.trim() !== '') {
+    await commitAll(dir, 'agent-hub: changements en attente', git, secrets, PULL_FAILED);
   }
   const rebase = await git(['-C', dir, ...IDENTITY, 'rebase', '@{u}']);
   if (rebase.code !== 0) {
@@ -64,19 +73,44 @@ async function countCommits(dir: string, range: string, git: GitExec, failure: s
   return Number(res.stdout.trim());
 }
 
-/** Indexe tout et commite, sauf si l'index contient un des secrets : il est alors vidé. */
-async function commitAll(dir: string, message: string, git: GitExec, secrets: string[]): Promise<void> {
+/** Lignes ajoutées d'un diff unifié (sans les en-têtes « +++ » ni le contexte). */
+function addedLines(diff: string): string {
+  const added: string[] = [];
+  let inHunk = false;
+  for (const line of diff.split('\n')) {
+    if (line.startsWith('diff --git ')) inHunk = false;
+    else if (line.startsWith('@@')) inHunk = true;
+    else if (inHunk && line.startsWith('+')) added.push(line.slice(1));
+  }
+  return added.join('\n');
+}
+
+/** Indexe tout et commite, sauf si les lignes ajoutées contiennent un des secrets : l'index est alors vidé. */
+async function commitAll(
+  dir: string,
+  message: string,
+  git: GitExec,
+  secrets: string[],
+  failure = PUSH_FAILED,
+): Promise<void> {
   const run = async (args: string[]) => {
     const res = await git(['-C', dir, ...args]);
-    if (res.code !== 0) throw new SyncError(PUSH_FAILED);
+    if (res.code !== 0) throw new SyncError(failure);
     return res.stdout;
   };
   await run(['add', '-A']);
   const searched = secrets.filter(s => s.length >= SECRET_MIN_LENGTH);
   if (searched.length > 0) {
-    // --text : les fichiers binaires sont fouillés aussi.
-    const diff = await run(['diff', '--cached', '--text', '--no-ext-diff', '--no-textconv']);
-    if (searched.some(s => diff.includes(s))) {
+    // --text : les fichiers binaires sont fouillés aussi. Seules les lignes ajoutées comptent :
+    // un tour qui retire un secret déjà commité n'est pas refusé.
+    const diff = await git(['-C', dir, 'diff', '--cached', '--text', '--no-ext-diff', '--no-textconv', '--unified=0']);
+    if (diff.code !== 0) {
+      // Diff trop gros ou trop long : rien ne doit rester indexé sans avoir été contrôlé.
+      await git(['-C', dir, 'reset', '-q']);
+      throw new SyncError(failure);
+    }
+    const added = addedLines(diff.stdout);
+    if (searched.some(s => added.includes(s))) {
       await run(['reset', '-q']);
       throw new SyncError(SECRET_FOUND);
     }
@@ -101,7 +135,7 @@ export async function syncPush(
 
 export function makeSyncHooks(dir: string, git: GitExec = defaultGit, secrets: string[] = []): Hooks {
   return {
-    beforeRun: async (_run: Run, _sheet: AgentSheet) => syncPull(dir, git),
+    beforeRun: async (_run: Run, _sheet: AgentSheet) => syncPull(dir, git, secrets),
     afterRun: async (run: Run, _sheet: AgentSheet) =>
       syncPush(dir, `agent-hub: ${run.agentId} ${run.id}`, git, secrets),
   };

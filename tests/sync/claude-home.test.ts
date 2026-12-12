@@ -186,3 +186,60 @@ test('makeSyncHooks : pull avant, push après avec le message de l\'exécution',
   ]);
   expect(calls.at(-1)).toEqual(['-C', '/home/agent/.claude', 'push']);
 });
+
+test('pull : distant inchangé, commit non envoyé et fichier suivi modifié, rien à faire', async () => {
+  commitFile(a, 'local.md', 'local\n');
+  fs.writeFileSync(path.join(a, 'CLAUDE.md'), 'en cours\n');
+  const head = git(a, 'rev-parse', 'HEAD');
+  await syncPull(a);
+  expect(git(a, 'rev-parse', 'HEAD')).toBe(head);
+  expect(fs.readFileSync(path.join(a, 'CLAUDE.md'), 'utf8')).toBe('en cours\n');
+});
+
+test('pull : historiques divergents et arbre modifié sur un autre fichier, les trois changements gardés', async () => {
+  commitFile(a, 'local.md', 'local\n');
+  fs.writeFileSync(path.join(a, 'CLAUDE.md'), 'en cours\n');
+  commitFile(b, 'distant.md', 'distant\n');
+  git(b, 'push', '-q');
+  await syncPull(a);
+  expect(fs.readFileSync(path.join(a, 'local.md'), 'utf8')).toBe('local\n');
+  expect(fs.readFileSync(path.join(a, 'distant.md'), 'utf8')).toBe('distant\n');
+  expect(fs.readFileSync(path.join(a, 'CLAUDE.md'), 'utf8')).toBe('en cours\n');
+  expect(git(a, 'rev-list', '--count', 'HEAD..origin/main')).toBe('0');
+  await syncPush(a, 'agent-hub: x 1');
+  git(b, 'pull', '-q');
+  expect(fs.readFileSync(path.join(b, 'CLAUDE.md'), 'utf8')).toBe('en cours\n');
+  expect(fs.readFileSync(path.join(b, 'local.md'), 'utf8')).toBe('local\n');
+});
+
+test('pull divergent : un secret dans les changements en attente bloque sans commit', async () => {
+  const secret = 'sk-ant-oat01-secret-de-test';
+  commitFile(a, 'local.md', 'local\n');
+  fs.writeFileSync(path.join(a, 'memoire.md'), `note ${secret}\n`);
+  commitFile(b, 'distant.md', 'distant\n');
+  git(b, 'push', '-q');
+  const before = commitCount(a);
+  await expect(syncPull(a, undefined, [secret])).rejects.toThrow(
+    new SyncError('Synchro de ~/.claude impossible : un secret a été détecté'),
+  );
+  expect(commitCount(a)).toBe(before);
+  expect(git(a, 'diff', '--cached', '--name-only')).toBe('');
+});
+
+test('retirer un secret déjà commité n’est pas refusé : seules les lignes ajoutées comptent', async () => {
+  const secret = 'sk-ant-oat01-secret-de-test';
+  commitFile(a, 'memoire.md', `ligne 1\n${secret}\nligne 3\n`);
+  git(a, 'push', '-q');
+  fs.writeFileSync(path.join(a, 'memoire.md'), 'ligne 1\nligne 3\n');
+  await syncPush(a, 'agent-hub: nettoyage', undefined, [secret]);
+  expect(git(a, 'log', '-1', '--format=%s')).toBe('agent-hub: nettoyage');
+});
+
+test('diff --cached en échec : index vidé avant l’erreur', async () => {
+  const real = createGit();
+  const failingDiff = async (args: string[]) =>
+    args.includes('diff') ? { code: 1, stdout: '', stderr: 'trop gros' } : real(args);
+  fs.writeFileSync(path.join(a, 'memoire.md'), 'note\n');
+  await expect(syncPush(a, 'agent-hub: x 1', failingDiff, ['sk-ant-oat01-secret-de-test'])).rejects.toBeInstanceOf(SyncError);
+  expect(git(a, 'diff', '--cached', '--name-only')).toBe('');
+});
