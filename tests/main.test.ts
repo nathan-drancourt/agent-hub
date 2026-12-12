@@ -148,7 +148,7 @@ test('secrets de la configuration : jamais commités dans ~/.claude', async () =
   const calls: string[][] = [];
   const git: GitExec = async (args) => {
     calls.push(args);
-    const stdout = args.includes('status') ? ' M x\n' : args.includes('diff') ? `+${jeton}\n` : '';
+    const stdout = args.includes('status') ? ' M x\n' : args.includes('diff') ? `diff --git a/x b/x\n@@ -0,0 +1 @@\n+${jeton}\n` : '';
     return { code: 0, stdout, stderr: '' };
   };
   seed({ id: 'r1', agentId: 'fake', state: 'running' });
