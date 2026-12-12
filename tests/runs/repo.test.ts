@@ -101,3 +101,13 @@ test('événement publié avec son id et son horodatage', () => {
   expect(seen).toEqual([{ runId: r.id, id, ts: 2, kind: 'tool', payload: { name: 'Read' } }]);
   expect(repo.events(r.id)).toEqual([{ id, ts: 2, kind: 'tool', payload: { name: 'Read' } }]);
 });
+
+test('setSession écrit la session sans transition et publie le lancement', () => {
+  const r = repo.create('fake', {}, 'p');
+  repo.apply(r.id, 'start');
+  const seen: Run[] = [];
+  bus.on('run', (run: Run) => seen.push(run));
+  repo.setSession(r.id, 's-9');
+  expect(repo.get(r.id)).toMatchObject({ state: 'running', sessionId: 's-9' });
+  expect(seen).toEqual([repo.get(r.id)]);
+});

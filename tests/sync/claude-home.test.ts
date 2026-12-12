@@ -5,7 +5,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { AgentSheet } from '../../src/agents/sheet.js';
 import type { Run } from '../../src/runs/repo.js';
-import { makeSyncHooks, SyncError, syncPull, syncPush } from '../../src/sync/claude-home.js';
+import { createGit, makeSyncHooks, SyncError, syncPull, syncPush } from '../../src/sync/claude-home.js';
 
 // Chaque test lance une vingtaine de commandes git : lent sous Windows.
 vi.setConfig({ testTimeout: 30_000, hookTimeout: 30_000 });
@@ -43,7 +43,8 @@ beforeEach(() => {
   git(a, 'symbolic-ref', 'HEAD', 'refs/heads/main');
   commitFile(a, 'CLAUDE.md', 'base\n');
   git(a, 'push', '-q', '-u', 'origin', 'main');
-  execFileSync('git', ['clone', '-q', bare, b], { stdio: 'ignore' });
+  // autocrlf coupé dès le clonage : sinon b recommite CLAUDE.md en CRLF sous Windows.
+  execFileSync('git', ['clone', '-q', '-c', 'core.autocrlf=false', bare, b], { stdio: 'ignore' });
   configureClone(b);
 });
 
@@ -72,12 +73,87 @@ test('push envoie les changements au dépôt distant', async () => {
   expect(fs.readFileSync(path.join(b, 'memoire.md'), 'utf8')).toBe('souvenir\n');
 });
 
-test('divergence : SyncError', async () => {
+test('pull : commit local non envoyé et autre fichier poussé ailleurs, les deux sont gardés', async () => {
   commitFile(a, 'local.md', 'local\n');
   commitFile(b, 'distant.md', 'distant\n');
   git(b, 'push', '-q');
+  await syncPull(a);
+  expect(fs.readFileSync(path.join(a, 'local.md'), 'utf8')).toBe('local\n');
+  expect(fs.readFileSync(path.join(a, 'distant.md'), 'utf8')).toBe('distant\n');
+});
+
+test('conflit sur la même ligne : SyncError et dépôt laissé propre', async () => {
+  commitFile(a, 'CLAUDE.md', 'version locale\n');
+  commitFile(b, 'CLAUDE.md', 'version distante\n');
+  git(b, 'push', '-q');
   await expect(syncPull(a)).rejects.toBeInstanceOf(SyncError);
   await expect(syncPull(a)).rejects.toThrow('Synchro de ~/.claude impossible : conflit ou réseau');
+  expect(fs.existsSync(path.join(a, '.git', 'rebase-merge'))).toBe(false);
+  expect(fs.existsSync(path.join(a, '.git', 'rebase-apply'))).toBe(false);
+  expect(git(a, 'status', '--porcelain')).toBe('');
+  expect(git(a, 'symbolic-ref', '--short', 'HEAD')).toBe('main');
+  expect(fs.readFileSync(path.join(a, 'CLAUDE.md'), 'utf8')).toBe('version locale\n');
+});
+
+test('pull : un fichier modifié non commité ne bloque pas la récupération', async () => {
+  fs.writeFileSync(path.join(a, 'CLAUDE.md'), 'en cours d\'écriture\n');
+  commitFile(b, 'distant.md', 'distant\n');
+  git(b, 'push', '-q');
+  await syncPull(a);
+  expect(fs.readFileSync(path.join(a, 'distant.md'), 'utf8')).toBe('distant\n');
+  expect(fs.readFileSync(path.join(a, 'CLAUDE.md'), 'utf8')).toBe('en cours d\'écriture\n');
+});
+
+test('push refusé puis retenté au tour suivant, même sans nouveau changement', async () => {
+  commitFile(b, 'distant.md', 'distant\n');
+  git(b, 'push', '-q');
+  fs.writeFileSync(path.join(a, 'local.md'), 'local\n');
+  await expect(syncPush(a, 'agent-hub: x 1')).rejects.toBeInstanceOf(SyncError);
+  await syncPull(a);
+  await syncPush(a, 'agent-hub: x 2');
+  git(b, 'pull', '-q');
+  expect(fs.readFileSync(path.join(b, 'local.md'), 'utf8')).toBe('local\n');
+});
+
+test.each([
+  ['jeton', 'sk-ant-oat01-secret-de-test'],
+  ['adresse ntfy', 'https://ntfy.sh/sujet-secret'],
+])('secret détecté (%s) : ni commit ni envoi, index vidé', async (_nom, secret) => {
+  const before = commitCount(a);
+  fs.writeFileSync(path.join(a, 'memoire.md'), `note ${secret} fin\n`);
+  await expect(syncPush(a, 'agent-hub: x 1', undefined, [secret])).rejects.toThrow(
+    new SyncError('Synchro de ~/.claude impossible : un secret a été détecté'),
+  );
+  expect(commitCount(a)).toBe(before);
+  expect(git(a, 'diff', '--cached', '--name-only')).toBe('');
+  expect(git(a, 'rev-parse', 'origin/main')).toBe(git(a, 'rev-parse', 'HEAD'));
+});
+
+test('secret vide ou de moins de 12 caractères ignoré', async () => {
+  fs.writeFileSync(path.join(a, 'memoire.md'), 'court\n');
+  await syncPush(a, 'agent-hub: x 1', undefined, ['', 'court']);
+  expect(git(a, 'log', '-1', '--format=%s')).toBe('agent-hub: x 1');
+});
+
+test('git : pas d\'invite interactive et ssh en mode batch', async () => {
+  const previous = process.env.GIT_SSH_COMMAND;
+  delete process.env.GIT_SSH_COMMAND;
+  try {
+    const show = ['-c', 'alias.e=!echo "$GIT_TERMINAL_PROMPT|$GIT_SSH_COMMAND"', 'e'];
+    expect((await createGit()(show)).stdout.trim()).toBe(
+      '0|ssh -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=4',
+    );
+    process.env.GIT_SSH_COMMAND = 'mon-ssh';
+    expect((await createGit()(show)).stdout.trim()).toBe('0|mon-ssh');
+  } finally {
+    if (previous === undefined) delete process.env.GIT_SSH_COMMAND;
+    else process.env.GIT_SSH_COMMAND = previous;
+  }
+});
+
+test('git trop long : tué et compté comme un échec', async () => {
+  const res = await createGit(500)(['-c', 'alias.s=!sleep 3', 's']);
+  expect(res.code).not.toBe(0);
 });
 
 test('push refusé : SyncError', async () => {
@@ -100,7 +176,7 @@ test('makeSyncHooks : pull avant, push après avec le message de l\'exécution',
   const run = { id: 'r7', agentId: 'linkedin-post' } as Run;
   const sheet = {} as AgentSheet;
   await hooks.beforeRun(run, sheet);
-  expect(calls).toEqual([['-C', '/home/agent/.claude', 'pull', '--ff-only']]);
+  expect(calls[0]).toEqual(['-C', '/home/agent/.claude', 'fetch']);
   calls.length = 0;
   await hooks.afterRun(run, sheet);
   expect(calls).toContainEqual([

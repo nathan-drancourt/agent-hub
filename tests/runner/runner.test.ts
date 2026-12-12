@@ -1,7 +1,9 @@
 import { spawn as nodeSpawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { PassThrough } from 'node:stream';
 import { afterEach, beforeEach, expect, test } from 'vitest';
 import { loadSheets, type AgentSheet } from '../../src/agents/sheet.js';
 import { Bus } from '../../src/bus.js';
@@ -229,4 +231,113 @@ test('scheduleQuotaResume : reprise à resumeAt, seulement si encore en pause', 
   fireTimers();
   expect(repo.get(a.id)!.state).not.toBe('quota_paused');
   expect(repo.get(b.id)!.state).toBe('cancelled');
+});
+
+/** Processus muet qui survit à SIGTERM : il ne se ferme que lorsque le test émet `close`. */
+function sourd() {
+  const signals: string[] = [];
+  const child = Object.assign(new EventEmitter(), {
+    stdin: new PassThrough(),
+    stdout: new PassThrough(),
+    stderr: new PassThrough(),
+    kill: (signal: string) => signals.push(signal) > 0,
+  });
+  const delaysLocal: number[] = [];
+  const pending: { fn: () => void; ms: number }[] = [];
+  const r = new Runner({
+    repo,
+    sheets,
+    config,
+    spawn: () => child as unknown as ChildProcessWithoutNullStreams,
+    now: () => NOW,
+    setTimer: (fn, ms) => {
+      delaysLocal.push(ms);
+      pending.push({ fn, ms });
+      return pending.length;
+    },
+  });
+  const fire = (ms: number) => {
+    for (const t of pending.filter((p) => p.ms === ms)) t.fn();
+  };
+  const line = (obj: unknown) => new Promise<void>((resolve) => {
+    child.stdout.write(`${JSON.stringify(obj)}\n`, () => setImmediate(resolve));
+  });
+  const close = async () => {
+    child.emit('close', null);
+    await r.idle();
+  };
+  return { r, child, signals, fire, line, close };
+}
+
+const TRENTE_MIN = 30 * 60_000;
+
+test('annulation d’un processus sourd : SIGKILL 10 s après SIGTERM', async () => {
+  const s = sourd();
+  const r = s.r.enqueue('fake', { idee: 'x' }); await new Promise(setImmediate);
+  s.r.cancel(r.id);
+  expect(s.signals).toEqual(['SIGTERM']);
+  s.fire(10_000);
+  expect(s.signals).toEqual(['SIGTERM', 'SIGKILL']);
+  await s.close();
+});
+
+test('délai dépassé sur un processus sourd : SIGKILL 10 s après SIGTERM', async () => {
+  const s = sourd();
+  s.r.enqueue('fake', { idee: 'x' }); await new Promise(setImmediate);
+  s.fire(TRENTE_MIN);
+  expect(s.signals).toEqual(['SIGTERM']);
+  s.fire(10_000);
+  expect(s.signals).toEqual(['SIGTERM', 'SIGKILL']);
+  await s.close();
+});
+
+test('processus fermé après SIGTERM : pas de SIGKILL', async () => {
+  const s = sourd();
+  const r = s.r.enqueue('fake', { idee: 'x' }); await new Promise(setImmediate);
+  s.r.cancel(r.id);
+  await s.close();
+  s.fire(10_000);
+  expect(s.signals).toEqual(['SIGTERM']);
+});
+
+test('session enregistrée dès la ligne d’init, avant la fin du tour', async () => {
+  const s = sourd();
+  const r = s.r.enqueue('fake', { idee: 'x' }); await new Promise(setImmediate);
+  await s.line({ type: 'system', subtype: 'init', session_id: 'tot-1' });
+  expect(repo.get(r.id)).toMatchObject({ state: 'running', sessionId: 'tot-1' });
+  s.fire(TRENTE_MIN);
+  expect(repo.get(r.id)).toMatchObject({ state: 'error', sessionId: 'tot-1' });
+  await s.close();
+});
+
+test('claude ne reçoit qu’une liste blanche de variables d’environnement', async () => {
+  const ajoutees = {
+    ANTHROPIC_API_KEY: 'sk-test', NTFY_URL: 'https://ntfy.sh/x', HOST: '100.0.0.1',
+    CLAUDE_CODE_OAUTH_TOKEN: 'jeton', GIT_TERMINAL_PROMPT: '0', TZ: 'Europe/Paris',
+  };
+  const avant = Object.fromEntries(Object.keys(ajoutees).map((k) => [k, process.env[k]]));
+  Object.assign(process.env, ajoutees);
+  try {
+    runner.enqueue('fake', { idee: 'SCENARIO=livrable' }); await runner.idle();
+  } finally {
+    for (const [k, v] of Object.entries(avant)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+  const permises = ['HOME', 'PATH', 'LANG', 'LC_ALL', 'TZ', 'USER', 'LOGNAME', 'SHELL', 'CLAUDE_CODE_OAUTH_TOKEN', 'GIT_TERMINAL_PROMPT'];
+  if (process.platform === 'win32') {
+    permises.push('SystemRoot', 'TEMP', 'TMP', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'PATHEXT', 'ComSpec');
+  }
+  expect(Object.keys(lastEnv()).filter((k) => !permises.includes(k))).toEqual([]);
+  expect(lastEnv()).toMatchObject({ CLAUDE_CODE_OAUTH_TOKEN: 'jeton', GIT_TERMINAL_PROMPT: '0', TZ: 'Europe/Paris' });
+  expect(lastEnv().PATH).toBe(process.env.PATH);
+});
+
+test('après stop(), tick ne lance plus rien', async () => {
+  runner.stop();
+  const r = runner.enqueue('fake', { idee: 'SCENARIO=livrable' });
+  runner.tick(); await settle();
+  expect(spawnCount()).toBe(0);
+  expect(repo.get(r.id)!.state).toBe('queued');
 });

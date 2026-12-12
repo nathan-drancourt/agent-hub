@@ -29,6 +29,26 @@ export type RunnerDeps = {
 };
 
 const TICK_INTERVAL_MS = 15_000;
+/** Délai laissé à claude pour s'arrêter après SIGTERM, avant SIGKILL. */
+const KILL_GRACE_MS = 10_000;
+
+/** Seules variables transmises à claude : jamais de clé API ni la configuration du Hub. */
+const CHILD_ENV = [
+  'HOME', 'PATH', 'LANG', 'LC_ALL', 'TZ', 'USER', 'LOGNAME', 'SHELL',
+  'CLAUDE_CODE_OAUTH_TOKEN', 'GIT_TERMINAL_PROMPT',
+  // Windows (tests) : nécessaires au démarrage de node.
+  ...(process.platform === 'win32'
+    ? ['SystemRoot', 'TEMP', 'TMP', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'PATHEXT', 'ComSpec']
+    : []),
+];
+
+function childEnv(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  for (const name of CHILD_ENV) {
+    if (process.env[name] !== undefined) env[name] = process.env[name];
+  }
+  return env;
+}
 
 const NO_HOOKS: Hooks = { beforeRun: async () => {}, afterRun: async () => {} };
 
@@ -37,6 +57,8 @@ type Slot = {
   child: ChildProcessWithoutNullStreams | null;
   /** Vrai dès que l'issue du tour est décidée (fin normale, délai, annulation) : une seule transition. */
   settled: boolean;
+  /** Vrai dès que le processus s'est fermé : plus rien à tuer. */
+  closed: boolean;
 };
 
 const message = (err: unknown): string => (err instanceof Error ? err.message : String(err));
@@ -109,7 +131,7 @@ export class Runner {
     const slot = this.slots.get(runId);
     if (slot && !slot.settled) {
       slot.settled = true;
-      slot.child?.kill('SIGTERM');
+      if (slot.child) this.terminate(slot.child, slot);
     }
     const run = this.repo.apply(runId, 'cancel');
     this.tick();
@@ -132,13 +154,13 @@ export class Runner {
   }
 
   tick(): void {
-    if (this.slots.size >= this.config.maxConcurrent) return;
+    if (this.stopped || this.slots.size >= this.config.maxConcurrent) return;
     const queued = this.repo.list({ states: ['queued'] }).reverse();
     for (const run of queued) {
       if (this.slots.size >= this.config.maxConcurrent) break;
       // La liste peut être périmée : un tick imbriqué a pu prendre ce lancement ou changer son état.
       if (this.slots.has(run.id) || this.repo.get(run.id)?.state !== 'queued') continue;
-      const slot: Slot = { child: null, settled: false };
+      const slot: Slot = { child: null, settled: false, closed: false };
       this.slots.set(run.id, slot);
       void this.execute(run, slot);
     }
@@ -185,8 +207,7 @@ export class Runner {
 
     const run = this.repo.apply(queued.id, 'start');
     const cwd = sheet.livrable === 'deploiement' ? path.join(this.config.workRoot, run.agentId, run.id) : sheet.dossier;
-    const env = { ...process.env };
-    delete env.ANTHROPIC_API_KEY;
+    const env = childEnv();
 
     let child: ChildProcessWithoutNullStreams;
     try {
@@ -200,8 +221,15 @@ export class Runner {
     slot.child = child;
 
     const acc = new StreamAccumulator();
+    let sessionId = run.sessionId;
     const stdout = lineSplitter((line) => {
       for (const e of acc.push(line)) this.repo.appendEvent(run.id, e);
+      // Enregistrée dès qu'elle est connue : un tour interrompu ou trop long reste reprenable.
+      const seen = acc.result().sessionId;
+      if (seen !== null && seen !== sessionId) {
+        sessionId = seen;
+        this.repo.setSession(run.id, seen);
+      }
     });
     const stderr = lineSplitter((line) => {
       if (line.trim() !== '') this.repo.appendEvent(run.id, { kind: 'stderr', payload: { line } });
@@ -211,6 +239,7 @@ export class Runner {
     const onEnd = async (code: number | null, spawnError: Error | null) => {
       if (ended) return;
       ended = true;
+      slot.closed = true;
       try {
         stdout.flush();
         stderr.flush();
@@ -245,7 +274,7 @@ export class Runner {
     this.setTimer(() => {
       if (slot.settled) return;
       slot.settled = true;
-      child.kill('SIGTERM');
+      this.terminate(child, slot);
       try {
         this.repo.apply(run.id, 'fail', { error: `Délai dépassé (${sheet.delaiMaxMinutes} min)` });
       } catch (err) {
@@ -253,6 +282,14 @@ export class Runner {
       }
     }, sheet.delaiMaxMinutes * 60_000);
     return true;
+  }
+
+  /** SIGTERM, puis SIGKILL si le processus ne s'est toujours pas fermé après le délai de grâce. */
+  private terminate(child: ChildProcessWithoutNullStreams, slot: Slot): void {
+    child.kill('SIGTERM');
+    this.setTimer(() => {
+      if (!slot.closed) child.kill('SIGKILL');
+    }, KILL_GRACE_MS);
   }
 
   /** Décide l'issue d'un tour terminé normalement. */

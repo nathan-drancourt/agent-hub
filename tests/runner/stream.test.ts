@@ -80,3 +80,9 @@ test('erreur sans motif de quota : quotaHit faux', () => {
   acc.push(JSON.stringify({ type: 'result', is_error: true, result: 'Erreur réseau', duration_ms: 10 }));
   expect(acc.result()).toMatchObject({ isError: true, quotaHit: false, finalText: 'Erreur réseau' });
 });
+
+test('session reprise de la ligne result quand l’init manque', () => {
+  const acc = new StreamAccumulator();
+  acc.push(JSON.stringify({ type: 'result', is_error: false, result: 'ok', session_id: 'fin-1' }));
+  expect(acc.result().sessionId).toBe('fin-1');
+});

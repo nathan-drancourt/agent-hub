@@ -1,4 +1,4 @@
-import { spawn as nodeSpawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { execFile, spawn as nodeSpawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -105,7 +105,7 @@ test('un lancement running au redémarrage reprend avec --resume', async () => {
   const h = await startHub();
   await h.runner.idle();
   expect(recordingSpawn.lastArgs).toEqual(expect.arrayContaining(['--resume', 'fake-1']));
-  expect(spawned.at(-1)!.stdin).toBe(RESTART_PROMPT);
+  expect(spawned.at(-1)!.stdin).toBe(`${RESTART_PROMPT}\n\nPour rappel, mon dernier message : SCENARIO=livrable`);
   expect(await runState(h, 'r1')).toBe('delivered');
 });
 
@@ -142,3 +142,35 @@ test('stop() ferme le serveur', async () => {
   hub = null;
   await expect(fetch(`http://127.0.0.1:${port}/api/agents`)).rejects.toThrow();
 });
+
+test('secrets de la configuration : jamais commités dans ~/.claude', async () => {
+  const jeton = 'sk-ant-oat01-secret-de-test';
+  const calls: string[][] = [];
+  const git: GitExec = async (args) => {
+    calls.push(args);
+    const stdout = args.includes('status') ? ' M x\n' : args.includes('diff') ? `+${jeton}\n` : '';
+    return { code: 0, stdout, stderr: '' };
+  };
+  seed({ id: 'r1', agentId: 'fake', state: 'running' });
+  hub = await start(
+    { HOST: '127.0.0.1', PORT: '0', DB_PATH: tmpDb, AGENTS_DIR: 'agents', CLAUDE_CODE_OAUTH_TOKEN: jeton },
+    { spawn: recordingSpawn, git, now: () => NOW, setTimer: () => null },
+  );
+  await hub.runner.idle();
+  expect(calls.some((args) => args.includes('commit'))).toBe(false);
+  const res = await hub.app.inject({ method: 'GET', url: '/api/runs/r1' });
+  expect(res.body).toContain('un secret a été détecté');
+  expect(res.body).not.toContain(jeton);
+});
+
+test('point d\'entrée reconnu quand le chemin passe par un lien', async () => {
+  const lien = path.join(dir, 'src-lien');
+  fs.symlinkSync(path.resolve('src'), lien, 'junction');
+  const env = { ...process.env };
+  delete env.HOST;
+  const stderr = await new Promise<string>((resolve) => {
+    execFile(process.execPath, ['--import', 'tsx', path.join(lien, 'main.ts')], { env }, (_err, _out, err) => resolve(String(err)));
+  });
+  fs.unlinkSync(lien);
+  expect(stderr).toContain('Démarrage impossible');
+}, 30_000);

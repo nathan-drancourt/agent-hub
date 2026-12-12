@@ -18,6 +18,15 @@ export function buildInitialPrompt(sheet: AgentSheet, input: Record<string, stri
   return lignes.join('\n');
 }
 
+/** Refus ajoutés à toutes les fiches : secrets du serveur et configuration partagée de Claude. */
+const GLOBAL_DENY = [
+  'Read(//proc/**)',
+  'Read(//etc/agent-hub/**)',
+  'Edit(~/.claude/skills/**)',
+  'Edit(~/.claude/CLAUDE.md)',
+  'Edit(~/.claude/settings.json)',
+];
+
 // Le prompt n'est jamais un argument : le Runner l'écrit sur l'entrée standard de claude,
 // sinon un texte commençant par « - » serait lu comme une option.
 export function buildClaudeArgs(sheet: AgentSheet, resumeSessionId: string | null): string[] {
@@ -28,7 +37,7 @@ export function buildClaudeArgs(sheet: AgentSheet, resumeSessionId: string | nul
     '--append-system-prompt', SYSTEM_APPEND,
     '--allowedTools', sheet.permissions.allow.join(','),
   ];
-  if (sheet.permissions.deny.length > 0) args.push('--disallowedTools', sheet.permissions.deny.join(','));
+  args.push('--disallowedTools', [...new Set([...sheet.permissions.deny, ...GLOBAL_DENY])].join(','));
   if (resumeSessionId !== null) args.push('--resume', resumeSessionId);
   return args;
 }

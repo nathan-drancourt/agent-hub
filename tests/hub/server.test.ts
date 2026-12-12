@@ -239,7 +239,8 @@ test('le WebSocket relaie run et event', async () => {
   ws.close();
 
   const runStates = messages.filter((m) => m.type === 'run').map((m) => (m.run as Run).state);
-  expect(runStates).toEqual(['queued', 'running', 'delivered']);
+  // Deux fois « running » : au démarrage puis à l'enregistrement de la session.
+  expect(runStates).toEqual(['queued', 'running', 'running', 'delivered']);
   const events = messages.filter((m) => m.type === 'event');
   expect(events.length).toBeGreaterThan(0);
   expect(events[0]).toEqual({

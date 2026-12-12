@@ -17,13 +17,13 @@ export type AgentSheet = {
   delaiMaxMinutes: number;
 };
 
-const schema = z.object({
+const schema = z.strictObject({
   nom: z.string().min(1),
   couleur: z.string().min(1),
   skills: z.array(z.string()),
   dossier: z.string().min(1),
   entrees: z.array(
-    z.object({
+    z.strictObject({
       cle: z.string().min(1),
       libelle: z.string().min(1),
       type: z.enum(['texte', 'choix', 'fichier']),
@@ -31,7 +31,7 @@ const schema = z.object({
     }),
   ),
   livrable: z.enum(['texte', 'fichier', 'deploiement']),
-  permissions: z.object({
+  permissions: z.strictObject({
     allow: z.array(z.string()),
     deny: z.array(z.string()).default([]),
   }),

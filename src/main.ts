@@ -1,6 +1,7 @@
 import { spawn as nodeSpawn } from 'node:child_process';
+import fs from 'node:fs';
 import type { AddressInfo } from 'node:net';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import type { FastifyInstance } from 'fastify';
 import { loadSheets } from './agents/sheet.js';
 import { Bus } from './bus.js';
@@ -28,8 +29,10 @@ const defaultSpawn: Spawner = (cmd, args, opts) => nodeSpawn(cmd, args, { ...opt
 /** Reprend les lancements laissés en cours ou en pause de quota par le processus précédent. */
 function recover(repo: RunRepo, runner: Runner, now: () => number): void {
   for (const run of repo.list({ states: ['running'] })) {
-    // Sans session (arrêt avant la ligne d'init de claude), rien à reprendre : on relance le tour tel quel.
-    const patch = run.sessionId === null ? {} : { pendingPrompt: RESTART_PROMPT };
+    // La session est enregistrée dès la ligne d'init de claude : sans elle, on relance le tour tel quel.
+    // Avec elle, on reprend en rappelant le dernier message (réponse ou retouche peut-être pas encore reçue).
+    const reminder = run.pendingPrompt ? `\n\nPour rappel, mon dernier message : ${run.pendingPrompt}` : '';
+    const patch = run.sessionId === null ? {} : { pendingPrompt: RESTART_PROMPT + reminder };
     repo.apply(run.id, 'requeue', patch);
   }
   for (const run of repo.list({ states: ['quota_paused'] })) {
@@ -63,7 +66,11 @@ export async function start(env: Record<string, string | undefined>, overrides: 
       sheets,
       config,
       spawn: overrides.spawn ?? defaultSpawn,
-      hooks: makeSyncHooks(config.claudeHome, overrides.git),
+      hooks: makeSyncHooks(
+        config.claudeHome,
+        overrides.git,
+        [env.CLAUDE_CODE_OAUTH_TOKEN, env.NTFY_URL].filter((s) => s !== undefined),
+      ),
       now,
       setTimer,
     });
@@ -92,7 +99,17 @@ export async function start(env: Record<string, string | undefined>, overrides: 
   }
 }
 
-if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
+/** Vrai si ce module est le programme lancé, même à travers un lien symbolique. */
+function isEntryPoint(): boolean {
+  if (process.argv[1] === undefined) return false;
+  try {
+    return fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url);
+  } catch {
+    return false;
+  }
+}
+
+if (isEntryPoint()) {
   start(process.env).then(
     (hub) => {
       const { address, port } = hub.app.server.address() as AddressInfo;

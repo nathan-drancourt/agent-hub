@@ -28,3 +28,16 @@ test('fichiers non .yaml ignorés, fiche invalide nommée dans l’erreur', () =
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test.each([
+  ['à la racine', `${fiche('/tmp')}\ndelai_max: 5`, 'delai_max'],
+  ['dans permissions', fiche('/tmp').replace('{ allow: [Read] }', '{ allow: [Read], denny: [Bash] }'), 'denny'],
+])('clé inconnue %s refusée avec le nom de la fiche', (_ou, texte, cle) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fiches-'));
+  try {
+    fs.writeFileSync(path.join(dir, 'faute.yaml'), texte);
+    expect(() => loadSheets(dir)).toThrow(new RegExp(`faute\\.yaml[\\s\\S]*${cle}`));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

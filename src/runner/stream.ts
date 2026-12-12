@@ -74,6 +74,11 @@ export function parseStreamLine(line: string): HubEvent[] {
   return [{ kind: 'system', payload: { raw: obj } }];
 }
 
+const sessionIdOf = (line: string): string | null => {
+  const { session_id: id } = JSON.parse(line) as { session_id?: unknown };
+  return typeof id === 'string' ? id : null;
+};
+
 /** Lit le flux ligne à ligne et retient la session et le résultat final. */
 export class StreamAccumulator {
   private sessionId: string | null = null;
@@ -86,6 +91,8 @@ export class StreamAccumulator {
       if (e.kind === 'init' && typeof e.payload.sessionId === 'string') {
         this.sessionId = e.payload.sessionId;
       } else if (e.kind === 'result') {
+        // Repli si la ligne d'init manque : la ligne result porte aussi la session.
+        this.sessionId ??= sessionIdOf(line);
         this.isError = e.payload.isError === true;
         this.finalText = typeof e.payload.text === 'string' ? e.payload.text : null;
       }

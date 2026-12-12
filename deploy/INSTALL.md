@@ -102,7 +102,7 @@ Le service ne connaît pas le `PATH` de `agenthub`. Le chemin absolu `/home/agen
 
 ## 6. Créer et cloner le dépôt privé `~/.claude`
 
-Ce dépôt contient les skills et les dossiers de travail des agents. Le Hub fait un `git pull` avant chaque tour puis un `git add -A`, un commit et un `git push` après.
+Ce dépôt contient les skills et les dossiers de travail des agents. Le Hub récupère les nouveautés du dépôt distant avant chaque tour (`git fetch` puis rebase) et fait un `git add -A`, un commit et un `git push` après.
 
 ### Préparer le dépôt sur votre ordinateur
 
@@ -150,7 +150,7 @@ git init -b main
 Seulement si le dossier était déjà un dépôt, renommez la branche et videz l'index pour que le `.gitignore` s'applique aussi aux fichiers déjà suivis. Les fichiers restent sur le disque.
 
 ```powershell
-git branch -M main
+git branch -m main
 git rm -r -q --cached .
 ```
 
@@ -288,9 +288,10 @@ tar -czf ../agent-hub.tar.gz --exclude=node_modules --exclude=dist --exclude=.su
 scp ../agent-hub.tar.gz root@<ip-tailscale>:/tmp/
 ```
 
-Puis sur le LXC :
+Puis sur le LXC, extrayez l'archive dans un dossier vide. Le code d'une installation précédente est supprimé d'abord, sinon des fichiers retirés du projet resteraient en place (la base de données et la configuration sont ailleurs).
 
 ```bash
+rm -rf /opt/agent-hub
 mkdir -p /opt/agent-hub
 tar -xzf /tmp/agent-hub.tar.gz -C /opt/agent-hub --no-same-owner
 rm /tmp/agent-hub.tar.gz
@@ -387,7 +388,7 @@ systemctl restart agent-hub
 curl http://<ip-tailscale>:8787/api/runs/<id>
 ```
 
-Résultat attendu : le lancement repasse par `queued` puis `running` et se termine. Un **premier** tour interrompu recommence depuis le début, car l'identifiant de session n'est enregistré qu'à la fin d'un tour. Testez aussi ce cas.
+Résultat attendu : le lancement repasse par `queued` puis `running` et se termine. Un **premier** tour interrompu reprend aussi, car l'identifiant de session est enregistré dès le début du tour. Testez également ce cas.
 
 L'unité contient `KillMode=mixed` : à l'arrêt seul le serveur reçoit le signal, puis systemd arrête `claude` une fois le serveur sorti. Le lancement ne doit donc pas finir en `error`. S'il le fait, relevez son champ `error` et le journal (`journalctl -u agent-hub`).
 

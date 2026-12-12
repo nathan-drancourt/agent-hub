@@ -127,6 +127,13 @@ export class RunRepo {
     return run;
   }
 
+  /** Enregistre la session de claude sans changer l'état, pour pouvoir reprendre un tour interrompu. */
+  setSession(id: string, sessionId: string): void {
+    this.db.prepare('UPDATE runs SET session_id = ?, updated_at = ? WHERE id = ?').run(sessionId, this.now(), id);
+    const run = this.get(id);
+    if (run) this.bus.emit('run', run);
+  }
+
   appendEvent(runId: string, e: HubEvent): number {
     const ts = this.now();
     const info = this.db

@@ -33,16 +33,21 @@ test('sans marqueur : livrable', () =>
 test('prompt initial', () =>
   expect(buildInitialPrompt(lkSheet, { idee: 'Migration Proxmox' })).toBe('Utilise les skills : lk-post, lk-humain.\nTon idée : Migration Proxmox'));
 
-test('arguments complets dans l’ordre, sans --disallowedTools si deny vide', () =>
+const REFUS = 'Read(//proc/**),Read(//etc/agent-hub/**),Edit(~/.claude/skills/**),Edit(~/.claude/CLAUDE.md),Edit(~/.claude/settings.json)';
+
+test('arguments complets dans l’ordre, refus globaux même si deny vide', () =>
   expect(buildClaudeArgs(sheet, null)).toEqual([
     '-p', '--output-format', 'stream-json', '--verbose',
     '--append-system-prompt', SYSTEM_APPEND,
     '--allowedTools', 'Read,Write,Edit,Glob,Grep,Skill',
+    '--disallowedTools', REFUS,
   ]));
-test('--disallowedTools ajouté quand deny est renseigné', () => {
-  const s = { ...sheet, permissions: { allow: ['Read'], deny: ['Bash(git push origin main)', 'WebFetch'] } };
+test('deny de la fiche puis refus globaux, sans doublon', () => {
+  const s = { ...sheet, permissions: { allow: ['Read'], deny: ['Bash(git push origin main)', 'WebFetch', 'Read(//proc/**)'] } };
   expect(buildClaudeArgs(s, 'id1').slice(-6)).toEqual([
-    '--allowedTools', 'Read', '--disallowedTools', 'Bash(git push origin main),WebFetch', '--resume', 'id1',
+    '--allowedTools', 'Read', '--disallowedTools',
+    'Bash(git push origin main),WebFetch,Read(//proc/**),Read(//etc/agent-hub/**),Edit(~/.claude/skills/**),Edit(~/.claude/CLAUDE.md),Edit(~/.claude/settings.json)',
+    '--resume', 'id1',
   ]);
 });
 test('SYSTEM_APPEND exact', () =>
