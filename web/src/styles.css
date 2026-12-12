@@ -1,0 +1,68 @@
+:root {
+  --bg: #0d1117;
+  --text: #e6edf3;
+  --muted: #8b949e;
+  --surface: #161b22;
+  --border: #30363d;
+  --warn: #e3b341;
+  font-family: system-ui, sans-serif;
+  color-scheme: dark;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+main {
+  max-width: 40rem;
+  margin: 0 auto;
+  padding: max(12px, env(safe-area-inset-top)) 14px max(12px, env(safe-area-inset-bottom));
+}
+
+h1 {
+  font-size: 1.25rem;
+}
+
+.banner {
+  margin: 0 0 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  font-size: 0.875rem;
+}
+
+.quota {
+  color: var(--warn);
+}
+
+/* N'apparaît qu'après une seconde : pas d'éclair au chargement ni au retour au premier plan. */
+.offline {
+  color: var(--muted);
+  animation: appear 0s 1s backwards;
+}
+
+@keyframes appear {
+  from {
+    visibility: hidden;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0s !important;
+    animation-iteration-count: 1 !important;
+    transition: none !important;
+  }
+}

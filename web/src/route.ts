@@ -1,0 +1,19 @@
+export type Route =
+  | { page: 'home' }
+  | { page: 'run'; id: string }
+  | { page: 'agent'; id: string }
+  | { page: 'launch'; agent: string | null };
+
+const HOME: Route = { page: 'home' };
+
+export function parseRoute(hash: string): Route {
+  const [path = '', query] = hash.replace(/^#\/?/, '').split('?');
+  if (path === 'lancer') return { page: 'launch', agent: new URLSearchParams(query).get('agent') };
+  const match = /^(run|agent)\/([^/]+)$/.exec(path);
+  if (!match) return HOME;
+  try {
+    return { page: match[1] as 'run' | 'agent', id: decodeURIComponent(match[2]!) };
+  } catch {
+    return HOME;
+  }
+}

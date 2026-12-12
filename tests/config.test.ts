@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { expect, test } from 'vitest';
 import { loadConfig } from '../src/config.js';
 
@@ -28,4 +29,10 @@ test('PUBLIC_URL d’un autre protocole ou illisible refusée', () => {
 test('FILES_DIR : dossier des pièces jointes, avec valeur par défaut', () => {
   expect(loadConfig({ HOST: 'x' }).filesDir).toBe('/var/lib/agent-hub/files');
   expect(loadConfig({ HOST: 'x', FILES_DIR: '/srv/files' }).filesDir).toBe('/srv/files');
+});
+
+test('WEB_DIR : dossier de l’interface ; par défaut web/ à côté du code, absent ici', () => {
+  expect(loadConfig({ HOST: 'x', WEB_DIR: 'dist/web' }).webDir).toBe(path.resolve('dist/web'));
+  // Sous Vitest, le code vient de src/ : pas de dossier web.
+  expect(loadConfig({ HOST: 'x' }).webDir).toBeNull();
 });

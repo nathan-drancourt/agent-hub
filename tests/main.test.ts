@@ -185,3 +185,13 @@ test('garde d’origine : HOST, localhost, 127.0.0.1 et l’hôte de PUBLIC_URL 
   for (const host of ['127.0.0.1:8787', 'localhost', 'hub.example.ts.net']) expect(await statut(host)).toBe(200);
   expect(await statut('evil.test')).toBe(403);
 });
+
+test('WEB_DIR : l’interface construite est servie par le Hub', async () => {
+  fs.writeFileSync(path.join(dir, 'index.html'), 'interface');
+  hub = await start(
+    { HOST: '127.0.0.1', PORT: '0', DB_PATH: tmpDb, AGENTS_DIR: 'agents', WEB_DIR: dir },
+    { spawn: recordingSpawn, git: okGit, now: () => NOW, setTimer: () => null },
+  );
+  const res = await hub.app.inject({ url: '/', headers: { host: '127.0.0.1' } });
+  expect(res.body).toBe('interface');
+});

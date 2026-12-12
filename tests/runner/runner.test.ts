@@ -73,6 +73,7 @@ beforeEach(() => {
     claudeHome: os.tmpdir(),
     filesDir: path.join(os.tmpdir(), 'agent-hub-inutilise'),
     claudeBin: 'claude',
+    webDir: null,
     maxConcurrent: 1,
     ntfyUrl: null,
     publicUrl: null,

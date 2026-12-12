@@ -1,0 +1,217 @@
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import type { Run } from '../../src/runs/repo.js';
+import { ApiError, type Api } from '../../web/src/api.js';
+import { createHub, type Socket } from '../../web/src/live.js';
+import type { Ev } from '../../web/src/store.js';
+import { agent, ev, run } from './fabriques.js';
+
+type FakeSocket = Socket & { closed: boolean };
+
+let sockets: FakeSocket[];
+let runs: Run[];
+let journal: Ev[];
+let calls: string[];
+let down: boolean;
+
+const api: Pick<Api, 'agents' | 'runs' | 'run'> = {
+  agents: async () => [agent('fake')],
+  runs: async () => {
+    if (down) throw new Error('Hub injoignable');
+    return runs;
+  },
+  run: async (id, after = 0) => {
+    calls.push(`${id} ${after}`);
+    if (down) throw new Error('Hub injoignable');
+    const found = runs.find((r) => r.id === id);
+    if (!found) throw new ApiError('Lancement introuvable', 404);
+    return { run: found, events: journal.filter((e) => e.id > after) };
+  },
+};
+
+const openSocket = (): Socket => {
+  const socket: FakeSocket = {
+    closed: false,
+    onopen: null,
+    onmessage: null,
+    onclose: null,
+    close() {
+      this.closed = true;
+    },
+  };
+  sockets.push(socket);
+  return socket;
+};
+
+const flush = () => vi.advanceTimersByTimeAsync(0);
+const last = () => sockets.at(-1)!;
+const open = async () => {
+  last().onopen!();
+  await flush();
+};
+const push = (message: unknown) => last().onmessage!({ data: JSON.stringify(message) });
+const ids = (hub: ReturnType<typeof createHub>, id: string) => hub.getState().events[id]?.map((e) => e.id);
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  sockets = [];
+  calls = [];
+  down = false;
+  runs = [run('r1', { updatedAt: 10 })];
+  journal = [ev(1), ev(2)];
+});
+
+afterEach(() => vi.useRealTimers());
+
+const started = async () => {
+  const hub = createHub(api, openSocket);
+  hub.start();
+  await open();
+  return hub;
+};
+
+test('à l’ouverture : connecté, agents et lancements chargés, abonnés prévenus', async () => {
+  const hub = createHub(api, openSocket);
+  const listener = vi.fn();
+  const unsubscribe = hub.subscribe(listener);
+  expect(hub.getState().connected).toBe(false);
+  hub.start();
+  await open();
+  expect(hub.getState()).toMatchObject({ connected: true, agents: [{ id: 'fake' }] });
+  expect(hub.getState().runs.r1!.state).toBe('running');
+  expect(listener).toHaveBeenCalled();
+  unsubscribe();
+  listener.mockClear();
+  push({ type: 'run', run: run('r1', { state: 'delivered', updatedAt: 20 }) });
+  expect(listener).not.toHaveBeenCalled();
+  expect(hub.getState().runs.r1!.state).toBe('delivered');
+});
+
+test('événements en direct gardés seulement pour les journaux ouverts', async () => {
+  const hub = await started();
+  push({ type: 'event', runId: 'r1', event: ev(3) });
+  expect(hub.getState().events).toEqual({});
+  hub.loadEvents('r1');
+  // Reçu pendant le chargement de l'historique : gardé.
+  push({ type: 'event', runId: 'r1', event: ev(3) });
+  await flush();
+  expect(ids(hub, 'r1')).toEqual([1, 2, 3]);
+  hub.loadEvents('r1');
+  await flush();
+  expect(calls).toEqual(['r1 0']);
+});
+
+test('journal demandé avant le démarrage : chargé à l’ouverture', async () => {
+  down = true;
+  const hub = createHub(api, openSocket);
+  hub.loadEvents('r1');
+  await flush();
+  down = false;
+  hub.start();
+  await open();
+  expect(ids(hub, 'r1')).toEqual([1, 2]);
+});
+
+test('message illisible ignoré', async () => {
+  await started();
+  expect(() => last().onmessage!({ data: 'pas du json' })).not.toThrow();
+});
+
+test('reconnexion avec un délai croissant, de 1 s à 15 s, remis à zéro après une resynchronisation', async () => {
+  const hub = await started();
+  for (const delay of [1000, 2000, 4000, 8000, 15000, 15000]) {
+    const count = sockets.length;
+    last().onclose!();
+    expect(hub.getState().connected).toBe(false);
+    await vi.advanceTimersByTimeAsync(delay - 1);
+    expect(sockets).toHaveLength(count);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(sockets).toHaveLength(count + 1);
+  }
+  await open();
+  const count = sockets.length;
+  last().onclose!();
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(sockets).toHaveLength(count + 1);
+});
+
+test('après une coupure, le lancement livré pendant ce temps n’est plus « en cours » et le journal est complété', async () => {
+  const hub = await started();
+  hub.loadEvents('r1');
+  await flush();
+  last().onclose!();
+  runs = [run('r1', { state: 'delivered', updatedAt: 50 })];
+  journal = [...journal, ev(3)];
+  await vi.advanceTimersByTimeAsync(1000);
+  await open();
+  expect(hub.getState().runs.r1!.state).toBe('delivered');
+  expect(ids(hub, 'r1')).toEqual([1, 2, 3]);
+  expect(calls).toEqual(['r1 0', 'r1 2']);
+});
+
+test('retour au premier plan : la socket morte est remplacée et tout est resynchronisé', async () => {
+  const hub = await started();
+  runs = [run('r1', { state: 'delivered', updatedAt: 50 })];
+  const dead = last();
+  hub.wake();
+  expect(dead.closed).toBe(true);
+  expect(dead.onclose).toBeNull();
+  expect(sockets).toHaveLength(2);
+  await open();
+  expect(hub.getState().runs.r1!.state).toBe('delivered');
+});
+
+test('resynchronisation en échec : nouvelle tentative, et le journal est redemandé en entier', async () => {
+  const hub = await started();
+  hub.loadEvents('r1');
+  await flush();
+  last().onclose!();
+  await vi.advanceTimersByTimeAsync(1000);
+  down = true;
+  journal = [...journal, ev(3), ev(4)];
+  await open();
+  expect(hub.getState().connected).toBe(false);
+  expect(last().closed).toBe(true);
+  down = false;
+  await vi.advanceTimersByTimeAsync(2000);
+  // Un événement en direct arrive avant la resynchronisation : il ne doit pas masquer le trou.
+  journal = [...journal, ev(5)];
+  calls = [];
+  last().onmessage!({ data: JSON.stringify({ type: 'event', runId: 'r1', event: ev(5) }) });
+  await open();
+  expect(calls).toEqual(['r1 0']);
+  expect(ids(hub, 'r1')).toEqual([1, 2, 3, 4, 5]);
+});
+
+test('historique en échec : la connexion est refaite et le journal redemandé', async () => {
+  const hub = await started();
+  down = true;
+  hub.loadEvents('r1');
+  await flush();
+  expect(hub.getState().connected).toBe(false);
+  down = false;
+  await vi.advanceTimersByTimeAsync(1000);
+  await open();
+  expect(ids(hub, 'r1')).toEqual([1, 2]);
+});
+
+test('lancement inconnu : la connexion reste en place', async () => {
+  const hub = await started();
+  hub.loadEvents('inconnu');
+  await flush();
+  expect(hub.getState().connected).toBe(true);
+  expect(sockets).toHaveLength(1);
+});
+
+test('stop() ferme la socket et annule la reconnexion ; start() repart', async () => {
+  const hub = await started();
+  last().onclose!();
+  hub.stop();
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(sockets).toHaveLength(1);
+  hub.wake();
+  expect(sockets).toHaveLength(1);
+  hub.start();
+  expect(sockets).toHaveLength(2);
+  hub.stop();
+  expect(last().closed).toBe(true);
+});

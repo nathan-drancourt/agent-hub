@@ -1,0 +1,127 @@
+import type { Run } from '../../src/runs/repo.js';
+import type { Api } from './api.js';
+import { initialState, reduce, resync, type Action, type Ev, type State } from './store.js';
+
+/** La partie d'un `WebSocket` utilisée ici. */
+export type Socket = {
+  onopen: (() => void) | null;
+  onmessage: ((message: { data: string }) => void) | null;
+  onclose: (() => void) | null;
+  close(): void;
+};
+
+type Message = { type: 'run'; run: Run } | { type: 'event'; runId: string; event: Ev };
+
+const MIN_DELAY_MS = 1_000;
+const MAX_DELAY_MS = 15_000;
+
+/** État en direct du Hub : un WebSocket, rattrapé par l'API à chaque (re)connexion. */
+export function createHub(api: Pick<Api, 'agents' | 'runs' | 'run'>, openSocket: () => Socket) {
+  let state = initialState;
+  const listeners = new Set<() => void>();
+  /** Journaux dont l'historique n'est pas sûr d'être complet : à redemander depuis le début. */
+  const partial = new Set<string>();
+  let socket: Socket | null = null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let delay = MIN_DELAY_MS;
+  let started = false;
+
+  const dispatch = (action: Action): void => {
+    const next = reduce(state, action);
+    if (next === state) return;
+    state = next;
+    for (const listener of listeners) listener();
+  };
+
+  const drop = (): void => {
+    clearTimeout(timer);
+    if (!socket) return;
+    socket.onopen = socket.onmessage = socket.onclose = null;
+    socket.close();
+    socket = null;
+  };
+
+  const retry = (): void => {
+    drop();
+    dispatch({ type: 'connected', connected: false });
+    timer = setTimeout(connect, delay);
+    delay = Math.min(delay * 2, MAX_DELAY_MS);
+  };
+
+  const sync = async (current: Socket): Promise<void> => {
+    const journals = Object.entries(state.events).map(([id, events]) => [id, partial.has(id) ? [] : events] as const);
+    try {
+      await resync(api, { ...state, events: Object.fromEntries(journals) }, dispatch);
+      for (const [id] of journals) partial.delete(id);
+      delay = MIN_DELAY_MS;
+    } catch {
+      // Des événements en direct ont pu s'ajouter après le trou : le dernier id ne suffit plus.
+      for (const id of Object.keys(state.events)) partial.add(id);
+      if (socket === current) retry();
+    }
+  };
+
+  const receive = (data: string): void => {
+    let message: Message;
+    try {
+      message = JSON.parse(data) as Message;
+    } catch {
+      return;
+    }
+    if (message.type === 'run') dispatch({ type: 'run', run: message.run });
+    else if (message.type === 'event' && message.runId in state.events) {
+      dispatch({ type: 'events', runId: message.runId, events: [message.event] });
+    }
+  };
+
+  function connect(): void {
+    drop();
+    const current = openSocket();
+    socket = current;
+    current.onopen = () => {
+      dispatch({ type: 'connected', connected: true });
+      void sync(current);
+    };
+    current.onmessage = (message) => receive(message.data);
+    current.onclose = retry;
+  }
+
+  return {
+    getState: (): State => state,
+    subscribe: (listener: () => void): (() => void) => {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+    start(): void {
+      started = true;
+      connect();
+    },
+    stop(): void {
+      started = false;
+      drop();
+    },
+    /** Retour au premier plan : la socket peut être morte sans le savoir, on en ouvre une autre. */
+    wake(): void {
+      if (!started) return;
+      delay = MIN_DELAY_MS;
+      dispatch({ type: 'connected', connected: false });
+      connect();
+    },
+    /** Ouvre le journal d'un lancement : historique, puis événements en direct. */
+    loadEvents(runId: string): void {
+      if (runId in state.events && !partial.has(runId)) return;
+      partial.add(runId);
+      dispatch({ type: 'events', runId, events: [] });
+      api.run(runId).then(
+        ({ run, events }) => {
+          dispatch({ type: 'run', run });
+          dispatch({ type: 'events', runId, events });
+          partial.delete(runId);
+        },
+        (err: unknown) => {
+          if ((err as { status?: unknown }).status !== 404 && socket) retry();
+        },
+      );
+    },
+  };
+}

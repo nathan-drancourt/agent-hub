@@ -1,3 +1,6 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import fastifyStatic from '@fastify/static';
 import websocket from '@fastify/websocket';
 import Fastify, { type FastifyInstance, type FastifyReply } from 'fastify';
 import type { WebSocket } from 'ws';
@@ -23,6 +26,8 @@ export type ServerDeps = {
   sheets: Map<string, AgentSheet>;
   /** Dossier des pièces jointes. */
   filesDir: string;
+  /** Interface construite, servie à la racine ; absente ou introuvable : API seule. */
+  webDir?: string | null;
   /** Noms d’hôte acceptés (minuscules, sans port) dans `Host` et `Origin` ; absent : pas de contrôle. */
   hosts?: ReadonlySet<string>;
   /** Journal des erreurs internes ; stderr par défaut (journald en production). */
@@ -331,6 +336,10 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
       }
     });
   });
+
+  // Après la garde d'origine, qui couvre donc aussi l'interface. Un fichier absent donne le 404 JSON.
+  const { webDir } = deps;
+  if (webDir && fs.existsSync(webDir)) void app.register(fastifyStatic, { root: path.resolve(webDir), dotfiles: 'ignore' });
 
   return app;
 }

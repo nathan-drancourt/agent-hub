@@ -61,6 +61,7 @@ beforeEach(() => {
     claudeHome: os.tmpdir(),
     filesDir: path.join(os.tmpdir(), 'agent-hub-inutilise'),
     claudeBin: 'claude',
+    webDir: null,
     maxConcurrent: 1,
     ntfyUrl: null,
     publicUrl: null,
@@ -405,4 +406,64 @@ test('relancer : 200 depuis error, 409 sinon', async () => {
   const refus = await post(`/api/runs/${livre.id}/retry`);
   expect(refus.statusCode).toBe(409);
   expect(refus.json()).toEqual({ erreur: "Ce lancement n'attend pas cette action (état : delivered)" });
+});
+
+const PAGE = '<!doctype html><title>Agent Hub</title>';
+
+/** Dossier d'interface factice, avec un fichier caché qui ne doit jamais être servi. */
+function fakeWeb(): string {
+  const dir = path.join(config.workRoot, 'web');
+  fs.mkdirSync(path.join(dir, 'assets'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'index.html'), PAGE);
+  fs.writeFileSync(path.join(dir, 'assets', 'app.js'), 'console.log(1)');
+  fs.writeFileSync(path.join(dir, '.env'), 'SECRET=1');
+  fs.writeFileSync(path.join(config.workRoot, 'hors-web.txt'), 'secret');
+  return dir;
+}
+
+const webServer = (webDir: string | null, hosts?: Set<string>) =>
+  buildServer({ runner, repo, bus, sheets, filesDir: path.join(os.tmpdir(), 'agent-hub-inutilise'), webDir, hosts });
+
+test('interface : index.html sur /, fichiers construits, 404 JSON ailleurs', async () => {
+  const web = webServer(fakeWeb());
+  try {
+    const home = await web.inject({ url: '/' });
+    expect(home.statusCode).toBe(200);
+    expect(home.headers['content-type']).toContain('text/html');
+    expect(home.body).toBe(PAGE);
+    expect((await web.inject({ url: '/assets/app.js' })).body).toBe('console.log(1)');
+    for (const url of ['/api/inconnu', '/inconnu', '/.env', '/%2e%2e/hors-web.txt', '/assets/../../hors-web.txt']) {
+      const res = await web.inject({ url });
+      expect([url, res.statusCode]).toEqual([url, 404]);
+      expect(res.json()).toEqual({ erreur: 'Route introuvable' });
+    }
+    expect((await web.inject({ url: '/api/agents' })).statusCode).toBe(200);
+  } finally {
+    await web.close();
+  }
+});
+
+test('interface : couverte par la garde d’hôte', async () => {
+  const web = webServer(fakeWeb(), new Set(['127.0.0.1']));
+  try {
+    expect((await web.inject({ url: '/', headers: { host: 'evil.test' } })).statusCode).toBe(403);
+    expect((await web.inject({ url: '/', headers: { host: '127.0.0.1' } })).statusCode).toBe(200);
+  } finally {
+    await web.close();
+  }
+});
+
+test('démarre sans dossier web', async () => {
+  for (const webDir of [null, path.join(config.workRoot, 'absent')]) {
+    const web = webServer(webDir);
+    try {
+      await web.ready();
+      const home = await web.inject({ url: '/' });
+      expect(home.statusCode).toBe(404);
+      expect(home.json()).toEqual({ erreur: 'Route introuvable' });
+      expect((await web.inject({ url: '/api/agents' })).statusCode).toBe(200);
+    } finally {
+      await web.close();
+    }
+  }
 });

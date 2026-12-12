@@ -1,5 +1,7 @@
+import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 
 export type Config = {
@@ -12,6 +14,8 @@ export type Config = {
   /** Pièces jointes, hors du dépôt ~/.claude. */
   filesDir: string;
   claudeBin: string;
+  /** Interface construite à servir ; null s'il n'y en a pas. */
+  webDir: string | null;
   maxConcurrent: 1 | 2;
   ntfyUrl: string | null;
   /** Adresse publique de l’interface (liens des notifications), sans barre finale. */
@@ -35,6 +39,12 @@ const texte = (defaut: string) =>
     .optional()
     .transform((v) => v ?? defaut);
 
+/** `web/` à côté du code : `dist/web` une fois construit, absent en développement. */
+function builtWeb(): string | null {
+  const dir = fileURLToPath(new URL('./web', import.meta.url));
+  return fs.existsSync(dir) ? dir : null;
+}
+
 const schema = z.object({
   HOST: z.string({ error: 'HOST est obligatoire (IP Tailscale du serveur)' }).min(1, 'HOST est obligatoire (IP Tailscale du serveur)'),
   PORT: entier('PORT', 0, 65535, 8787),
@@ -44,6 +54,7 @@ const schema = z.object({
   CLAUDE_HOME: texte(path.join(os.homedir(), '.claude')),
   CLAUDE_BIN: texte('claude'),
   FILES_DIR: texte('/var/lib/agent-hub/files'),
+  WEB_DIR: z.string().min(1).optional(),
   MAX_CONCURRENT: entier('MAX_CONCURRENT', 1, 2, 1),
   NTFY_URL: z.url({ error: 'NTFY_URL doit être une URL valide' }).optional(),
   PUBLIC_URL: z
@@ -73,6 +84,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     claudeHome: e.CLAUDE_HOME,
     filesDir: e.FILES_DIR,
     claudeBin: e.CLAUDE_BIN,
+    webDir: e.WEB_DIR === undefined ? builtWeb() : path.resolve(e.WEB_DIR),
     maxConcurrent: e.MAX_CONCURRENT as 1 | 2,
     ntfyUrl: e.NTFY_URL ?? null,
     publicUrl: e.PUBLIC_URL ?? null,
