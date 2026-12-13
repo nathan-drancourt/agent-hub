@@ -179,8 +179,14 @@ build_container() {
     --exclude=./test-results --exclude=./playwright-report .
   pct push "$CT_ID" "$archive" /root/agent-hub.tgz
   rm -f "$archive"
+  local code=0
   pct exec "$CT_ID" -- bash -c "rm -rf /root/agent-hub-src && mkdir -p /root/agent-hub-src \
-    && tar -xzf /root/agent-hub.tgz -C /root/agent-hub-src --no-same-owner && rm /root/agent-hub.tgz"
+    && tar -xzf /root/agent-hub.tgz -C /root/agent-hub-src --no-same-owner && rm /root/agent-hub.tgz" || code=$?
+  # Déjà vu : « pct exec » renvoie 129 alors que la copie est faite. On juge sur le
+  # résultat : l'archive n'est effacée que si l'extraction a réussi.
+  pct exec "$CT_ID" -- test ! -e /root/agent-hub.tgz -a -f /root/agent-hub-src/install/agent-hub-install.sh \
+    || { msg_error "Copie du projet impossible (code ${code})."; exit 1; }
+  ((code == 0)) || msg_warn "« pct exec » a renvoyé le code ${code} mais la copie est complète."
   msg_ok "Projet copié"
 
   msg_info "Installation dans le conteneur (quelques minutes)"
