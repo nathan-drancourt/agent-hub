@@ -1,6 +1,6 @@
 # Agent Hub : tes agents Claude depuis le téléphone
 
-Une commande sur l'hôte Proxmox crée un conteneur Debian non privilégié qui exécute tes agents Claude. Tu les lances et les suis depuis une application sur ton téléphone, accessible par Tailscale seulement.
+Une commande sur l'hôte Proxmox crée un conteneur Debian non privilégié qui exécute tes agents Claude. Tu les lances et les suis depuis une application sur ton téléphone, accessible par NetBird seulement.
 
 ## Installation
 
@@ -32,11 +32,15 @@ pct enter <ctid>
 agent-hub-setup
 ```
 
-La commande demande ce qu'elle ne peut pas deviner : l'autorisation Tailscale, le jeton de ton abonnement Claude et l'adresse de ton dépôt privé `~/.claude`. Elle vérifie les permissions des agents avant d'activer le service puis publie l'application en HTTPS sur ton réseau Tailscale. Tu peux la relancer à tout moment.
+La commande demande ce qu'elle ne peut pas deviner : l'adresse de ton serveur NetBird avec une clé d'installation, le jeton de ton abonnement Claude et l'adresse de ton dépôt privé `~/.claude`. Elle vérifie les permissions des agents avant d'activer le service puis publie l'application en HTTPS sur ton réseau NetBird. Tu peux la relancer à tout moment.
+
+Sans nom de domaine, le Hub utilise un certificat privé limité à son seul nom : installe-le une fois sur le téléphone (la commande affiche l'adresse et la marche à suivre).
 
 Avant de la lancer, prépare le dépôt privé `~/.claude` (étape 6 du [guide détaillé](deploy/INSTALL.md)).
 
 ## Mise à jour
+
+Un conteneur installé avec une version précédente récupère les nouveautés avec `agent-hub-update` puis `agent-hub-setup`.
 
 ```bash
 agent-hub-update                       # dépôt public

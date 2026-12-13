@@ -32,6 +32,28 @@ run() {
   fi
 }
 
+# NetBird (accès privé) et Caddy (HTTPS). Sans effet s'ils sont déjà là.
+ensure_network_tools() {
+  export DEBIAN_FRONTEND=noninteractive
+  if ! command -v netbird >/dev/null 2>&1; then
+    run "apt update" apt-get -qq update
+    run "paquets nécessaires à NetBird" apt-get -qq install -y ca-certificates curl gnupg
+    run "clé du dépôt NetBird" bash -c "set -o pipefail; curl -fsSL https://pkgs.netbird.io/debian/public.key | gpg --dearmor --yes -o /usr/share/keyrings/netbird-archive-keyring.gpg"
+    chmod 0644 /usr/share/keyrings/netbird-archive-keyring.gpg
+    echo 'deb [signed-by=/usr/share/keyrings/netbird-archive-keyring.gpg] https://pkgs.netbird.io/debian stable main' \
+      >/etc/apt/sources.list.d/netbird.list
+    run "apt update (NetBird)" apt-get -qq update
+    run "installation de NetBird" apt-get -qq install -y netbird
+    netbird service install >>"$LOG" 2>&1 || true
+    netbird service start >>"$LOG" 2>&1 || true
+  fi
+  if ! command -v caddy >/dev/null 2>&1; then
+    run "installation de Caddy" apt-get -qq install -y caddy openssl
+    # Sa page par défaut écoute sur tout le réseau : rien n'est publié avant la mise en service.
+    systemctl disable --now caddy >>"$LOG" 2>&1 || true
+  fi
+}
+
 # install_code <source> : construit à côté puis remplace, pour que l'ancienne
 # version reste en service si la construction échoue.
 install_code() {
@@ -52,6 +74,7 @@ install_code() {
   mv "$new" "$APP_DIR"
   rm -rf "$old"
   install -m 0644 "$APP_DIR/deploy/agent-hub.service" /etc/systemd/system/agent-hub.service
+  rm -f /usr/local/sbin/agent-hub-setup /usr/local/sbin/agent-hub-update
   # /usr/bin : « pct enter » n'a pas toujours /usr/local dans son PATH.
   install -m 0755 "$APP_DIR/tools/bin/agent-hub-setup" "$APP_DIR/tools/bin/agent-hub-update" /usr/bin/
   systemctl daemon-reload

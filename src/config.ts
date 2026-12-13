@@ -46,7 +46,7 @@ function builtWeb(): string | null {
 }
 
 const schema = z.object({
-  HOST: z.string({ error: 'HOST est obligatoire (127.0.0.1 derrière tailscale serve)' }).min(1, 'HOST est obligatoire (127.0.0.1 derrière tailscale serve)'),
+  HOST: z.string({ error: 'HOST est obligatoire (127.0.0.1 derrière le proxy HTTPS)' }).min(1, 'HOST est obligatoire (127.0.0.1 derrière le proxy HTTPS)'),
   PORT: entier('PORT', 0, 65535, 8787),
   DB_PATH: texte('/var/lib/agent-hub/hub.db'),
   AGENTS_DIR: texte('./agents'),

@@ -56,7 +56,7 @@ pkg_check() {
   local miss=() b
   for b in whiptail pct pvesm pveam curl openssl tar; do command -v "$b" &>/dev/null || miss+=("$b"); done
   if ((${#miss[@]})); then msg_error "Commandes manquantes : ${miss[*]}"; exit 1; fi
-  [[ -e /dev/net/tun || -n "${AGENTHUB_PVE_CONF_DIR:-}" ]] || { msg_error "/dev/net/tun absent sur l'hôte : Tailscale ne pourra pas fonctionner."; exit 1; }
+  [[ -e /dev/net/tun || -n "${AGENTHUB_PVE_CONF_DIR:-}" ]] || { msg_error "/dev/net/tun absent sur l'hôte : NetBird ne pourra pas fonctionner."; exit 1; }
 }
 
 ask() { # ask <titre> <question> <défaut>
@@ -108,7 +108,7 @@ default_settings() {
 
 advanced_settings() {
   CT_ID=$(ask "ID DU CT" "ID du conteneur" "$(get_next_ctid)") || exit 1
-  CT_HOSTNAME=$(ask "NOM D'HÔTE" "Nom d'hôte (il deviendra public avec le certificat HTTPS)" "$var_hostname") || exit 1
+  CT_HOSTNAME=$(ask "NOM D'HÔTE" "Nom d'hôte (il donnera son adresse au Hub)" "$var_hostname") || exit 1
   CORE_COUNT=$(ask "CPU" "Cœurs vCPU" "$var_cpu") || exit 1
   RAM_SIZE=$(ask "RAM" "RAM en Mio" "$var_ram") || exit 1
   DISK_SIZE=$(ask "DISQUE" "Disque racine en Go" "$var_disk") || exit 1
@@ -150,7 +150,7 @@ build_container() {
     --rootfs "${container_storage}:${DISK_SIZE}" --net0 "$netline" --onboot "$var_onboot" \
     --features "nesting=1" --unprivileged "$var_unprivileged" \
     --tags "$var_tags" --ostype "$var_os" >/dev/null
-  # Tailscale a besoin de /dev/net/tun dans un conteneur non privilégié.
+  # NetBird a besoin de /dev/net/tun dans un conteneur non privilégié.
   conf="${AGENTHUB_PVE_CONF_DIR:-/etc/pve/lxc}/${CT_ID}.conf"
   {
     echo "lxc.cgroup2.devices.allow: c 10:200 rwm"
@@ -199,9 +199,9 @@ build_container() {
 description() {
   pct set "$CT_ID" -description "# Agent Hub
 
-Agents Claude pilotés depuis le téléphone, accessibles par Tailscale seulement.
+Agents Claude pilotés depuis le téléphone, accessibles par NetBird seulement.
 
-- \`agent-hub-setup\` : mise en service (Tailscale, Claude, dépôt ~/.claude, HTTPS)
+- \`agent-hub-setup\` : mise en service (NetBird, Claude, dépôt ~/.claude, HTTPS)
 - \`agent-hub-update\` : mise à jour
 - Configuration : /etc/agent-hub/env
 - Source : ${REPO_URL}" 2>/dev/null || true

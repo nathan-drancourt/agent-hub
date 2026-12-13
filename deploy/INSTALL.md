@@ -1,14 +1,14 @@
 # Installer Agent Hub sur un LXC du homelab
 
-Ce guide part d'un hyperviseur vide et aboutit à un service `agent-hub` accessible uniquement par Tailscale, en HTTPS, avec une application que l'on ajoute à l'écran d'accueil du téléphone. Le Hub n'écoute que sur la boucle locale du LXC (`127.0.0.1`) et c'est `tailscale serve` qui le publie sur votre réseau Tailscale.
+Ce guide part d'un hyperviseur vide et aboutit à un service `agent-hub` accessible uniquement par NetBird, en HTTPS, avec une application que l'on ajoute à l'écran d'accueil du téléphone. Le Hub n'écoute que sur la boucle locale du LXC (`127.0.0.1`) et c'est Caddy qui le publie sur la seule adresse NetBird du conteneur. Les scripts du [README](../README.md) font tout cela à votre place.
 
-Les blocs `bash` s'exécutent en `root` sur le LXC et les blocs `powershell` sur votre ordinateur Windows, sauf mention contraire. Les valeurs entre chevrons (`<ip-tailscale>`, `<machine>.<tailnet>.ts.net`, `<sujet-ntfy-aleatoire>`, etc.) sont à remplacer. Ne les notez jamais dans un dépôt.
+Les blocs `bash` s'exécutent en `root` sur le LXC et les blocs `powershell` sur votre ordinateur Windows, sauf mention contraire. Les valeurs entre chevrons (`<ip-netbird>`, `<nom-netbird>`, `<sujet-ntfy-aleatoire>`, etc.) sont à remplacer. Ne les notez jamais dans un dépôt.
 
 ## 1. Créer le LXC
 
 Créez un conteneur Debian (12 ou 13) avec 4 vCPU, 8 Go de mémoire et 30 Go de disque.
 
-Sur Proxmox avec un conteneur non privilégié, activez l'option `nesting` (le service utilise `ProtectSystem` et `PrivateTmp`) et donnez accès à `/dev/net/tun` pour Tailscale. Ajoutez ces lignes à `/etc/pve/lxc/<id>.conf` sur l'hôte puis redémarrez le conteneur. La dernière fait démarrer le conteneur avec l'hyperviseur, ce qui n'est **pas** le cas par défaut : c'est la case **Start at boot** de l'onglet **Options** du conteneur. Sans elle le Hub reste éteint après une coupure de courant ou un redémarrage de Proxmox.
+Sur Proxmox avec un conteneur non privilégié, activez l'option `nesting` (le service utilise `ProtectSystem` et `PrivateTmp`) et donnez accès à `/dev/net/tun` pour NetBird. Ajoutez ces lignes à `/etc/pve/lxc/<id>.conf` sur l'hôte puis redémarrez le conteneur. La dernière fait démarrer le conteneur avec l'hyperviseur, ce qui n'est **pas** le cas par défaut : c'est la case **Start at boot** de l'onglet **Options** du conteneur. Sans elle le Hub reste éteint après une coupure de courant ou un redémarrage de Proxmox.
 
 ```
 features: nesting=1
@@ -58,51 +58,23 @@ which node
 
 Résultat attendu : une version `v22.12.0` ou supérieure et le chemin `/usr/bin/node` (celui qu'utilise le service).
 
-## 3. Installer Tailscale, relever l'IP et le nom
+## 3. Installer NetBird, relever l'IP et le nom
+
+Il faut un serveur NetBird déjà en place. Dans son tableau de bord, créez une clé d'installation (**Setup Keys**) à usage unique.
 
 ```bash
-curl -fsSL https://tailscale.com/install.sh | sh
-tailscale up
-tailscale ip -4
+curl -fsSL https://pkgs.netbird.io/install.sh | sh
+netbird up --management-url https://<domaine-netbird> --setup-key <cle>
+netbird status
 ```
 
-`tailscale up` affiche un lien : ouvrez-le dans le navigateur de votre ordinateur pour autoriser la machine. L'adresse affichée par `tailscale ip -4` est la valeur `<ip-tailscale>` de la suite. Dans la console d'administration Tailscale, désactivez l'expiration de clé pour cette machine afin qu'elle ne sorte pas du réseau au bout de quelques mois.
+Relevez la ligne `NetBird IP` (sans `/16`), valeur `<ip-netbird>` de la suite, et la ligne `FQDN`, valeur `<nom-netbird>`. Le Hub n'ayant pas de mot de passe, limitez ensuite dans **Access Control** l'accès à cette machine à vos seuls appareils.
 
-### Installer Tailscale sur votre ordinateur
-
-L'adresse `<ip-tailscale>` n'est joignable que depuis un appareil connecté à votre réseau Tailscale. Sur votre ordinateur Windows, téléchargez Tailscale depuis <https://tailscale.com/download/windows>, installez-le et connectez-vous **avec le même compte** que pour le LXC. Si un autre VPN est actif sur l'ordinateur, coupez-le : il peut bloquer Tailscale. Ouvrez ensuite une nouvelle fenêtre PowerShell.
+Installez aussi le client NetBird sur votre ordinateur avec le même serveur. Si un autre VPN est actif, coupez-le. Vérifiez l'accès SSH, qui ne doit pas demander le mot de passe de `root`.
 
 ```powershell
-tailscale status
+ssh root@<ip-netbird>
 ```
-
-Résultat attendu : la liste contient votre ordinateur et le LXC.
-
-Vérifiez enfin l'accès SSH depuis votre ordinateur. La commande doit ouvrir une session sans demander le mot de passe de `root` (la phrase secrète de votre clé peut être demandée).
-
-```powershell
-ssh root@<ip-tailscale>
-```
-
-### Activer MagicDNS et les certificats HTTPS
-
-Le téléphone ouvrira l'interface à une adresse en `https://`, nécessaire à la dictée et à l'installation sur l'écran d'accueil.
-
-**Avant d'activer quoi que ce soit, choisissez le nom de la machine.** Chaque certificat HTTPS est inscrit dans des journaux publics de certificats : le nom complet de la machine, `<machine>.<tailnet>.ts.net`, devient consultable par n'importe qui. L'accès reste réservé à votre réseau Tailscale mais le nom ne doit rien contenir de personnel ou de sensible. Au besoin renommez la machine dans la console Tailscale (page **Machines**, menu de la machine, **Edit machine name**).
-
-Puis, dans la console d'administration Tailscale, page **DNS** :
-
-1. activez **MagicDNS** s'il ne l'est pas ;
-2. sous **HTTPS Certificates**, cliquez sur **Enable HTTPS** et confirmez la publication des noms.
-
-Relevez enfin le nom complet de la machine sur le LXC.
-
-```bash
-tailscale status --json | grep -m1 '"DNSName"'
-tailscale status --json | grep '"TUN"'
-```
-
-La première ligne donne `<machine>.<tailnet>.ts.net`, à noter **sans le point final**. La seconde doit indiquer `"TUN": true`. Avec `false`, Tailscale tourne en mode réseau simulé, qui redirige les connexions du réseau Tailscale vers la boucle locale : reprenez les lignes `/dev/net/tun` de l'étape 1.
 
 ## 4. Créer l'utilisateur `agenthub`
 
@@ -302,7 +274,7 @@ Contenu :
 ```
 HOST=127.0.0.1
 PORT=8787
-PUBLIC_URL=https://<machine>.<tailnet>.ts.net
+PUBLIC_URL=https://<nom-netbird>
 WEB_DIR=/opt/agent-hub/dist/web
 DB_PATH=/var/lib/agent-hub/hub.db
 AGENTS_DIR=/opt/agent-hub/agents
@@ -328,8 +300,8 @@ Rôle de chaque variable :
 
 | Variable | Rôle |
 |---|---|
-| `HOST` | Adresse d'écoute, obligatoire. Laissez `127.0.0.1` : seul `tailscale serve` doit donner accès au Hub. |
-| `PORT` | Port local (8787 par défaut). Si vous le changez, changez-le aussi dans la commande `tailscale serve` et dans les vérifications. |
+| `HOST` | Adresse d'écoute, obligatoire. Laissez `127.0.0.1` : seul Caddy doit donner accès au Hub. |
+| `PORT` | Port local (8787 par défaut). Si vous le changez, changez-le aussi dans `/etc/caddy/Caddyfile` et dans les vérifications. |
 | `PUBLIC_URL` | Adresse ouverte par le téléphone, sans chemin. Le Hub refuse tout autre nom que celui-ci et la boucle locale (`403`, `Hôte non autorisé`). Elle sert aussi aux liens des notifications. |
 | `WEB_DIR` | Interface construite à l'étape 8. Si le dossier manque, seule l'API répond et le journal le signale. |
 | `DB_PATH` | Base de données des lancements. |
@@ -383,7 +355,7 @@ Sur votre ordinateur, créez une archive sans `node_modules` puis envoyez-la ave
 ```powershell
 cd <dossier-du-projet>
 tar -czf ../agent-hub.tar.gz --exclude=node_modules --exclude=dist --exclude=.superpowers --exclude=.git --exclude=test-results --exclude=playwright-report .
-scp ../agent-hub.tar.gz root@<ip-tailscale>:/tmp/
+scp ../agent-hub.tar.gz root@<ip-netbird>:/tmp/
 ```
 
 Puis sur le LXC, extrayez l'archive dans un dossier vide. Le code d'une installation précédente est supprimé d'abord, sinon des fichiers retirés du projet resteraient en place (la base de données et la configuration sont ailleurs).
@@ -443,42 +415,38 @@ curl --retry 5 --retry-connrefused http://127.0.0.1:8787/api/agents
 
 Résultat attendu : le service est `active (running)`, le journal affiche `Agent Hub à l'écoute sur http://127.0.0.1:8787` et la dernière commande renvoie la liste des agents, qui contient `linkedin-post` et `cv-audit`. Sinon la ligne `Démarrage impossible : …` du journal donne la cause.
 
-## 11. Publier en HTTPS avec `tailscale serve`
+## 11. Publier en HTTPS avec Caddy
+
+Sans nom de domaine, le Hub utilise un certificat privé. L'autorité qui le signe est limitée au seul nom `<nom-netbird>` et sa clé est détruite aussitôt : personne ne peut émettre d'autre certificat avec elle. Les commandes reprennent celles de `agent-hub-setup`.
 
 ```bash
-tailscale serve --bg 8787
-tailscale serve status
+apt-get install -y caddy openssl
+AGENTHUB_SETUP_LIB=1 bash -c 'source /opt/agent-hub/tools/bin/agent-hub-setup; HOST_NAME=<nom-netbird>; NB_IP=<ip-netbird>; start_and_publish; summary'
 ```
 
-Résultat attendu :
+Résultat attendu : `Publié en HTTPS sur NetBird seulement`. Caddy écoute alors sur les ports 443 et 80 de `<ip-netbird>` uniquement. Le port 80 ne sert que le certificat à installer.
 
-```
-https://<machine>.<tailnet>.ts.net (tailnet only)
-|-- / proxy http://127.0.0.1:8787
-```
+L'adresse doit correspondre à `PUBLIC_URL` (`https://<nom-netbird>`). Une réponse `Hôte non autorisé` signifie qu'elle diffère : corrigez `/etc/agent-hub/env` puis lancez `systemctl restart agent-hub`.
 
-La mention `(tailnet only)` est essentielle. **N'utilisez jamais `tailscale funnel`** : il rendrait le Hub accessible à tout Internet, sans aucune authentification. Si l'état affiche `Funnel on`, coupez tout avec `tailscale serve reset` puis relancez `tailscale serve --bg 8787`.
-
-L'option `--bg` conserve la publication après un redémarrage. Si la commande affiche un lien pour activer HTTPS, ouvrez-le : l'activation de l'étape 3 n'a pas été faite. Pour arrêter la publication : `tailscale serve --https=443 off`.
-
-L'adresse doit correspondre à `PUBLIC_URL`. Depuis votre ordinateur connecté à Tailscale (sous Windows écrivez bien `curl.exe`, car `curl` désigne une autre commande dans PowerShell 5.1) :
-
-```powershell
-curl.exe https://<machine>.<tailnet>.ts.net/api/agents
-```
-
-Le premier appel peut prendre quelques secondes, le temps d'obtenir le certificat. Résultat attendu : la liste des agents. Une réponse `Hôte non autorisé` signifie que `PUBLIC_URL` diffère de l'adresse utilisée : corrigez `/etc/agent-hub/env` puis lancez `systemctl restart agent-hub`.
-
-Le Hub ne demande aucune authentification. Tout appareil de votre réseau Tailscale peut donc lancer des agents.
+Le Hub ne demande aucune authentification. Tout appareil que vos règles NetBird laissent joindre le conteneur peut donc lancer des agents.
 
 ## 12. Ajouter l'application au téléphone
 
-Installez Tailscale sur le téléphone, connectez-le au même compte et activez-le en laissant actif l'usage du DNS de Tailscale (MagicDNS). Un seul VPN peut être actif à la fois sur le téléphone. Ce doit être Tailscale. Ouvrez ensuite `https://<machine>.<tailnet>.ts.net`.
+Installez NetBird sur le téléphone, connectez-le au même serveur et activez-le. Un seul VPN peut être actif à la fois.
+
+Ouvrez `http://<nom-netbird>/agent-hub-ca.crt` pour télécharger le certificat puis installez-le.
+
+- **Android** : Paramètres, **Sécurité**, **Installer un certificat**, **Certificat CA**.
+- **iPhone** : ouvrez l'adresse dans Safari, installez le profil (Réglages, **Général**, **VPN et gestion de l'appareil**) puis activez-le dans **Général**, **Informations**, **Réglages de confiance des certificats**.
+
+Ouvrez ensuite `https://<nom-netbird>`.
 
 - **iPhone (Safari)** : bouton de partage, puis **Sur l'écran d'accueil**.
 - **Android (Chrome)** : menu à trois points, puis **Ajouter à l'écran d'accueil** ou **Installer l'application**.
 
-L'icône ouvre l'interface en plein écran. Elle ne fonctionne pas hors ligne : Tailscale doit être actif. Toucher une notification ntfy ouvre le lancement dans le navigateur.
+Le certificat dure 820 jours. Pour le renouveler, relancez `agent-hub-setup` dans son dernier mois puis réinstallez-le sur le téléphone.
+
+L'icône ouvre l'interface en plein écran. Elle ne fonctionne pas hors ligne : NetBird doit être actif. Toucher une notification ntfy ouvre le lancement dans le navigateur.
 
 Sur iPhone, si un téléchargement reste bloqué dans l'application installée, ouvrez le Hub dans Safari.
 
@@ -525,36 +493,19 @@ ss -ltnp 'sport = :443'
 hostname -I
 ```
 
-Résultats attendus :
+Résultats attendus : le port 8787 n'écoute que sur `127.0.0.1` et le port 443 que sur `<ip-netbird>`.
 
-- pour le port 8787, une seule ligne avec `127.0.0.1:8787`, sans `0.0.0.0`, `*`, adresse Tailscale ni adresse du réseau local ;
-- pour le port 443, aucune ligne ou seulement des lignes `tailscaled` sur les adresses Tailscale (`100.…` et `[fd7a:…]`).
-
-Le serveur SSH installé à l'étape 1 reste, lui, à l'écoute sur le port 22.
-
-Depuis votre ordinateur **connecté à Tailscale**, le port du Hub ne doit pas répondre directement. Sous Linux ou macOS la commande s'appelle `curl`.
-
-```powershell
-curl.exe --max-time 5 http://<ip-tailscale>:8787/api/agents
-```
-
-Puis depuis une machine du réseau local avec **Tailscale désactivé**. Vérifiez d’abord que cette machine atteint bien le LXC, sinon les échecs qui suivent ne prouveraient rien.
+Depuis une machine du réseau local avec **NetBird désactivé**, vérifiez d'abord qu'elle atteint bien le LXC puis que le Hub ne répond pas.
 
 ```powershell
 Test-NetConnection <ip-locale-du-lxc> -Port 22
-```
-
-Résultat attendu : `TcpTestSucceeded : True`. Testez ensuite le Hub.
-
-```powershell
-curl.exe --max-time 5 https://<machine>.<tailnet>.ts.net/api/agents
 curl.exe --max-time 5 http://<ip-locale-du-lxc>:8787/api/agents
-curl.exe --max-time 5 https://<ip-locale-du-lxc>/api/agents
+curl.exe --max-time 5 -k https://<ip-locale-du-lxc>/api/agents
 ```
 
-Résultat attendu : cet appel et celui fait avec Tailscale échouent tous les quatre avec un nom introuvable (`curl: (6)`), une connexion refusée (`curl: (7)`) ou un délai dépassé (`curl: (28)`). Une liste d'agents ou une erreur de certificat signifie que quelque chose répond. Une erreur portant sur un paramètre signifie que le test n'a pas eu lieu.
+Résultat attendu : le port 22 répond et les deux appels échouent avec une connexion refusée (`curl: (7)`) ou un délai dépassé (`curl: (28)`).
 
-Vérifiez enfin que tout revient après un redémarrage du conteneur.
+Vérifiez enfin que tout revient après un redémarrage.
 
 ```bash
 reboot
@@ -563,19 +514,14 @@ reboot
 Reconnectez-vous puis :
 
 ```bash
-systemctl is-active agent-hub
-tailscale serve status
+systemctl is-active agent-hub caddy netbird
 ```
 
-Résultat attendu : `active` et la même publication qu'à l'étape 11.
-
-Ce test redémarre seulement le conteneur : il ne prouve **pas** que le conteneur démarre avec l'hyperviseur. Contrôlez-le sur l'hôte Proxmox.
+Résultat attendu : trois lignes `active`. Ce test ne prouve pas que le conteneur démarre avec l'hyperviseur : contrôlez `onboot: 1` sur l'hôte Proxmox (étape 1).
 
 ```bash
 grep onboot /etc/pve/lxc/<id>.conf
 ```
-
-Résultat attendu : `onboot: 1` (voir l’étape 1).
 
 ## Validations à faire au premier essai
 
@@ -596,7 +542,7 @@ head -c 600 /tmp/stream-success.jsonl
 Sur votre ordinateur, depuis le dossier du projet :
 
 ```powershell
-scp root@<ip-tailscale>:/tmp/stream-success.jsonl tests/fixtures/stream-success.jsonl
+scp root@<ip-netbird>:/tmp/stream-success.jsonl tests/fixtures/stream-success.jsonl
 npm test
 ```
 
@@ -682,20 +628,3 @@ systemctl is-active agent-hub
 ```
 
 Résultat attendu : `active`. Le service ne redémarre que si toute la chaîne a réussi : en cas d’erreur il reste arrêté. Corrigez la cause puis relancez le bloc.
-
-### Installation faite avec une version sans HTTPS
-
-Si `HOST` contient encore l’adresse Tailscale, modifiez `/etc/agent-hub/env` : mettez `HOST=127.0.0.1` puis ajoutez `PUBLIC_URL` et `WEB_DIR` (étape 7).
-
-```bash
-nano /etc/agent-hub/env
-```
-
-Relancez aussitôt le service, sinon il garde l’ancienne configuration.
-
-```bash
-systemctl restart agent-hub
-curl --retry 5 --retry-connrefused http://127.0.0.1:8787/api/agents
-```
-
-Faites ensuite l’activation HTTPS de l’étape 3 puis l’étape 11.

@@ -27,6 +27,28 @@ jobs:
             HOST=127.0.0.1 AGENTS_DIR=/opt/agent-hub/agents CLAUDE_HOME=/home/agenthub/.claude \
             CLAUDE_BIN=/home/agenthub/.local/bin/claude node dist/main.js > /tmp/hub.log 2>&1 &'
           curl -fsS --retry 15 --retry-delay 1 --retry-connrefused http://127.0.0.1:8787/api/agents | grep linkedin-post
+      - name: Certificat privé et Caddy (comme à la mise en service)
+        run: |
+          pkill -f 'node dist/main.js'
+          sleep 1
+          su agenthub -c 'cd /opt/agent-hub &&
+            HOST=127.0.0.1 PUBLIC_URL=https://hub.test AGENTS_DIR=/opt/agent-hub/agents CLAUDE_HOME=/home/agenthub/.claude \
+            CLAUDE_BIN=/home/agenthub/.local/bin/claude node dist/main.js > /tmp/hub.log 2>&1 &'
+          curl -fsS --retry 15 --retry-delay 1 --retry-connrefused http://127.0.0.1:8787/api/agents >/dev/null
+          AGENTHUB_SETUP_LIB=1 bash -c '
+            source /usr/bin/agent-hub-setup
+            make_cert hub.test
+            make_cert hub.test
+            write_caddyfile hub.test 127.0.0.2 8787
+            caddy validate --config "$CADDYFILE" --adapter caddyfile
+            su caddy -s /bin/sh -c "test -r $CERT_DIR/leaf.key"
+          '
+          caddy start --config /etc/caddy/Caddyfile --adapter caddyfile
+          curl -fsS --retry 10 --retry-delay 1 --retry-connrefused --cacert /etc/caddy/agent-hub/public/agent-hub-ca.crt \
+            --resolve hub.test:443:127.0.0.2 https://hub.test/api/agents | grep linkedin-post
+          curl -fsS --resolve hub.test:80:127.0.0.2 http://hub.test/agent-hub-ca.crt | grep 'BEGIN CERTIFICATE'
+          if curl -fsS --resolve hub.test:80:127.0.0.2 http://hub.test/leaf.key; then exit 1; fi
+          if find / -name ca.key 2>/dev/null | grep .; then exit 1; fi
       - name: Journaux en cas d'échec
         if: failure()
         run: cat /var/log/agent-hub-install.log /tmp/hub.log || true

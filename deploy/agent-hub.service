@@ -1,6 +1,6 @@
 [Unit]
 Description=Agent Hub
-# Le Hub n'écoute que sur la boucle locale (HOST=127.0.0.1) : l'accès distant passe par `tailscale serve`.
+# Le Hub n'écoute que sur la boucle locale (HOST=127.0.0.1) : l'accès distant passe par `Caddy sur NetBird`.
 After=network-online.target
 Wants=network-online.target
 

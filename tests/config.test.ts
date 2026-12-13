@@ -6,9 +6,9 @@ test('valeurs par défaut', () => {
   const c = loadConfig({ HOST: '100.64.0.5' });
   expect(c).toMatchObject({ port: 8787, maxConcurrent: 1, quotaRetryMinutes: 30, ntfyUrl: null });
 });
-test('HOST obligatoire, avec la valeur attendue derrière tailscale serve', () => {
+test('HOST obligatoire, avec la valeur attendue derrière le proxy HTTPS', () => {
   for (const env of [{}, { HOST: '' }]) {
-    expect(() => loadConfig(env)).toThrow('HOST est obligatoire (127.0.0.1 derrière tailscale serve)');
+    expect(() => loadConfig(env)).toThrow('HOST est obligatoire (127.0.0.1 derrière le proxy HTTPS)');
   }
 });
 test('MAX_CONCURRENT > 2 refusé', () =>

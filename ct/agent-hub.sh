@@ -4,7 +4,7 @@
 # ---------------------------------------------------------------------------
 #  Agent Hub — script utilitaire Proxmox VE
 #  Crée un conteneur Debian non privilégié et y installe Agent Hub : tes agents
-#  Claude pilotés depuis le téléphone, accessibles par Tailscale seulement.
+#  Claude pilotés depuis le téléphone, accessibles par NetBird seulement.
 #
 #  À LANCER SUR L'HÔTE PROXMOX (dépôt public) :
 #    bash -c "$(wget -qLO - https://raw.githubusercontent.com/nathan-drancourt/agent-hub/main/ct/agent-hub.sh)"
@@ -46,7 +46,7 @@ fi
 source "$SRC_DIR/misc/build.func"
 
 APP="Agent Hub"
-var_tags="agents;claude;tailscale"
+var_tags="agents;claude;netbird"
 var_os="debian"
 var_version="12"
 var_cpu="4"

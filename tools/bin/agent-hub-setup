@@ -13,6 +13,9 @@ source "$APP_DIR/misc/install.func"
 ENV_FILE="${ENV_FILE:-/etc/agent-hub/env}"
 AGENT_HOME="${AGENT_HOME:-/home/agenthub}"
 CLAUDE_DIR="$AGENT_HOME/.claude"
+CERT_DIR="${CERT_DIR:-/etc/caddy/agent-hub}"
+CADDYFILE="${CADDYFILE:-/etc/caddy/Caddyfile}"
+UNIT_DIR="${UNIT_DIR:-/etc/systemd/system}"
 
 pause() { read -rp "    Appuyez sur Entrée pour continuer… " _; }
 as_agent() { su - agenthub -c "$1"; }
@@ -27,40 +30,146 @@ env_set() {
 }
 env_default() { [[ -n "$(env_get "$1")" ]] || env_set "$1" "$2"; }
 
-# Lit « tailscale status --json » : état, nom de la machine sans point final, mode réseau.
-ts_field() {
-  tailscale status --json 2>/dev/null | node -e '
+# Lit « netbird status --json » : connecté au serveur, adresse sans masque, nom de la machine.
+nb_field() {
+  netbird status --json 2>/dev/null | node -e '
     let s = "";
     process.stdin.on("data", (d) => (s += d)).on("end", () => {
       let j = {};
       try { j = JSON.parse(s); } catch {}
-      const v = { state: j.BackendState, name: (j.Self?.DNSName ?? "").replace(/\.$/, ""), tun: j.TUN };
+      const v = { connected: j.management?.connected, ip: (j.netbirdIp ?? "").split("/")[0], name: (j.fqdn ?? "").replace(/\.$/, "") };
       process.stdout.write(String(v[process.argv[1]] ?? ""));
     });' "$1"
 }
 
-setup_tailscale() {
-  section "1/5 Tailscale"
-  if [[ "$(ts_field state)" != "Running" ]]; then
-    msg_info "Ouvrez le lien affiché pour autoriser cette machine."
-    tailscale up
+valid_url() { [[ "$1" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?/?$ ]]; }
+valid_name() { [[ "$1" =~ ^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$ ]]; }
+valid_ip() { [[ "$1" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; }
+
+setup_netbird() {
+  section "1/5 NetBird"
+  ensure_network_tools
+  local url="" key="" keyfile ok=0 i
+  if [[ "$(nb_field connected)" != "true" ]]; then
+    cat <<EOF
+    Dans le tableau de bord NetBird, créez une clé d'installation
+    (« Setup Keys ») à usage unique.
+
+EOF
+    while true; do
+      read -rp "    Adresse de votre serveur NetBird (https://…) : " url
+      valid_url "$url" && break
+      msg_warn "Adresse attendue au format https://domaine"
+    done
+    while true; do
+      read -rsp "    Clé d'installation (invisible) puis Entrée : " key; echo
+      valid_token "$key" && break
+      msg_warn "Clé vide ou incomplète."
+    done
+    # La clé passe par un fichier, pas par les arguments visibles avec « ps ».
+    keyfile="$(mktemp)"
+    printf '%s' "$key" >"$keyfile"
+    netbird up --management-url "$url" --setup-key-file "$keyfile" && ok=1
+    rm -f "$keyfile"
+    ((ok)) || die "Connexion à NetBird impossible : vérifiez l'adresse et la clé."
   fi
-  [[ "$(ts_field tun)" == "true" ]] \
-    || die "Tailscale tourne en réseau simulé : vérifiez les lignes /dev/net/tun du fichier .conf du conteneur."
-  msg_ok "Machine connectée ($(tailscale ip -4 | head -n1))"
+  for i in $(seq 1 15); do
+    [[ "$(nb_field connected)" == "true" && -n "$(nb_field ip)" ]] && break
+    sleep 2
+  done
+  NB_IP="$(nb_field ip)"
+  HOST_NAME="$(nb_field name)"
+  valid_ip "$NB_IP" || die "Adresse NetBird introuvable : netbird status --detail"
+  valid_name "$HOST_NAME" || die "Nom NetBird introuvable : netbird status --detail"
+  msg_ok "Machine connectée : $HOST_NAME ($NB_IP)"
   cat <<EOF
 
-    Dans la console Tailscale (https://login.tailscale.com/admin) :
-      1. Machines : désactivez l'expiration de clé de cette machine.
-      2. Le nom de la machine deviendra PUBLIC avec le certificat HTTPS.
-         Renommez-la maintenant s'il contient quelque chose de personnel.
-      3. DNS : activez MagicDNS puis « Enable HTTPS ».
+    Le Hub n'a pas de mot de passe. Dans NetBird, page « Access Control »,
+    limitez l'accès à cette machine à vos seuls appareils.
 
 EOF
   pause
-  HOST_NAME="$(ts_field name)"
-  [[ "$HOST_NAME" == *.ts.net ]] || die "Nom Tailscale introuvable : activez MagicDNS puis relancez."
-  msg_ok "Nom de la machine : $HOST_NAME"
+}
+
+# Certificat privé : une autorité limitée à ce seul nom, dont la clé est détruite
+# aussitôt le certificat signé. Personne ne peut ensuite en émettre un autre.
+make_cert() {
+  local name="$1" tmp
+  if [[ -f "$CERT_DIR/leaf.crt" && -f "$CERT_DIR/leaf.key" ]] \
+    && openssl x509 -in "$CERT_DIR/leaf.crt" -noout -checkend 2592000 >/dev/null \
+    && openssl x509 -in "$CERT_DIR/leaf.crt" -noout -text | grep -qE "DNS:${name//./\\.}(,|\$)"; then
+    msg_ok "Certificat conservé"
+    return 0
+  fi
+  tmp="$(mktemp -d)"
+  cat >"$tmp/ca.cnf" <<EOF
+[req]
+distinguished_name = dn
+prompt = no
+x509_extensions = ext
+[dn]
+CN = Agent Hub (autorite privee)
+[ext]
+basicConstraints = critical,CA:TRUE,pathlen:0
+keyUsage = critical,keyCertSign
+subjectKeyIdentifier = hash
+nameConstraints = critical,permitted;DNS:$name
+EOF
+  cat >"$tmp/leaf.cnf" <<EOF
+[req]
+distinguished_name = dn
+prompt = no
+[dn]
+CN = Agent Hub
+[ext]
+basicConstraints = critical,CA:FALSE
+keyUsage = critical,digitalSignature
+extendedKeyUsage = serverAuth
+authorityKeyIdentifier = keyid
+subjectAltName = DNS:$name
+EOF
+  openssl req -x509 -config "$tmp/ca.cnf" -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 \
+    -nodes -days 820 -keyout "$tmp/ca.key" -out "$tmp/ca.crt" 2>>"$LOG"
+  openssl req -new -config "$tmp/leaf.cnf" -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 \
+    -nodes -keyout "$tmp/leaf.key" -out "$tmp/leaf.csr" 2>>"$LOG"
+  openssl x509 -req -in "$tmp/leaf.csr" -CA "$tmp/ca.crt" -CAkey "$tmp/ca.key" -CAcreateserial \
+    -days 820 -extfile "$tmp/leaf.cnf" -extensions ext -out "$tmp/leaf.crt" 2>>"$LOG"
+  openssl verify -CAfile "$tmp/ca.crt" "$tmp/leaf.crt" >>"$LOG" 2>&1 || die "Certificat invalide (voir $LOG)."
+  mkdir -p "$CERT_DIR/public"
+  chmod 755 "$CERT_DIR" "$CERT_DIR/public"
+  install -m 0644 "$tmp/ca.crt" "$CERT_DIR/public/agent-hub-ca.crt"
+  install -m 0644 "$tmp/leaf.crt" "$CERT_DIR/leaf.crt"
+  install -m 0640 "$tmp/leaf.key" "$CERT_DIR/leaf.key"
+  chgrp caddy "$CERT_DIR/leaf.key"
+  rm -rf "$tmp"
+  msg_ok "Nouveau certificat (valable 820 jours) : à installer sur le téléphone"
+}
+
+# Caddy n'écoute que sur l'adresse NetBird. Le port 80 ne sert que le certificat.
+write_caddyfile() {
+  cat >"$CADDYFILE" <<EOF
+{
+	admin off
+	auto_https disable_redirects
+	persist_config off
+}
+
+http://$1 {
+	bind $2
+	handle /agent-hub-ca.crt {
+		root * $CERT_DIR/public
+		header Content-Type application/x-x509-ca-cert
+		file_server
+	}
+	respond 404
+}
+
+https://$1 {
+	bind $2
+	tls $CERT_DIR/leaf.crt $CERT_DIR/leaf.key
+	reverse_proxy 127.0.0.1:$3
+}
+EOF
 }
 
 # Le fichier de configuration est relu par un shell : aucun caractère actif n'y entre.
@@ -155,6 +264,11 @@ setup_env() {
   fi
 }
 
+# Toutes les adresses qui écoutent sur un port doivent être celle attendue.
+only_on() {
+  ! ss -ltnH "sport = :$1" | awk '{print $4}' | grep -qvxF "$2:$1"
+}
+
 start_and_publish() {
   section "5/5 Service et HTTPS"
   local port; port="$(env_get PORT)"
@@ -162,20 +276,35 @@ start_and_publish() {
   systemctl restart agent-hub
   curl -fsS --retry 10 --retry-delay 1 --retry-connrefused "http://127.0.0.1:${port}/api/agents" >/dev/null \
     || die "Le Hub ne répond pas : journalctl -u agent-hub -n 50"
+  only_on "$port" 127.0.0.1 || die "Le port $port écoute hors de la boucle locale : systemctl stop agent-hub et vérifiez HOST."
   msg_ok "Service actif"
 
-  tailscale serve --bg "$port"
-  local status; status="$(tailscale serve status)"
-  if grep -qi 'funnel on' <<<"$status"; then
-    tailscale serve reset
-    die "Funnel était actif (accès depuis tout Internet) : publication coupée. Relancez agent-hub-setup."
-  fi
-  grep -q 'tailnet only' <<<"$status" || die "Publication non confirmée : tailscale serve status"
-  msg_ok "Publié sur votre réseau Tailscale seulement"
+  make_cert "$HOST_NAME"
+  write_caddyfile "$HOST_NAME" "$NB_IP" "$port"
+  caddy validate --config "$CADDYFILE" --adapter caddyfile >>"$LOG" 2>&1 || die "Configuration Caddy refusée (voir $LOG)."
+  # Au démarrage, l'adresse NetBird peut arriver après Caddy : il réessaie.
+  mkdir -p "$UNIT_DIR/caddy.service.d"
+  cat >"$UNIT_DIR/caddy.service.d/agent-hub.conf" <<EOF
+[Unit]
+After=netbird.service
+Wants=netbird.service
+StartLimitIntervalSec=0
 
-  if ss -ltnH "sport = :$port" | awk '{print $4}' | grep -qv "^127\.0\.0\.1:$port\$"; then
-    die "Le port $port écoute hors de la boucle locale : systemctl stop agent-hub et vérifiez HOST."
+[Service]
+Restart=always
+RestartSec=5
+EOF
+  systemctl daemon-reload
+  systemctl enable caddy >/dev/null 2>&1
+  systemctl restart caddy
+  curl -fsS --retry 10 --retry-delay 1 --retry-connrefused --cacert "$CERT_DIR/public/agent-hub-ca.crt" \
+    --resolve "$HOST_NAME:443:$NB_IP" "https://$HOST_NAME/api/agents" >/dev/null \
+    || die "Caddy ne répond pas : journalctl -u caddy -n 50"
+  if ! only_on 443 "$NB_IP" || ! only_on 80 "$NB_IP"; then
+    systemctl stop caddy
+    die "Caddy écoutait aussi hors de NetBird : arrêté."
   fi
+  msg_ok "Publié en HTTPS sur NetBird seulement"
 }
 
 summary() {
@@ -183,15 +312,17 @@ summary() {
 
  ${BOLD}Agent Hub est en service.${CL}
 
-   Sur le téléphone, avec Tailscale actif (et aucun autre VPN) :
-     https://${HOST_NAME}
-     puis « Sur l'écran d'accueil » (iPhone) ou « Installer l'application » (Android).
+   Sur le téléphone, avec NetBird actif (et aucun autre VPN) :
+   1. Ouvrez http://${HOST_NAME}/agent-hub-ca.crt puis installez le certificat.
+        Android : Paramètres > Sécurité > Installer un certificat > Certificat CA.
+        iPhone  : Réglages > Général > VPN et gestion de l'appareil, puis
+                  Général > Informations > Réglages de confiance des certificats.
+   2. Ouvrez https://${HOST_NAME}
+      puis « Sur l'écran d'accueil » (iPhone) ou « Installer l'application » (Android).
 
    Notifications : abonnez-vous dans l'application ntfy à
      $(env_get NTFY_URL)
    Ce nom est secret : qui le connaît lit vos notifications.
-
-   À savoir : tout appareil de votre réseau Tailscale peut lancer un agent.
 EOF
 }
 
@@ -200,7 +331,7 @@ main() {
   [[ -t 0 ]] || die "agent-hub-setup pose des questions : lancez-le depuis « pct enter »."
   umask 022
   mkdir -p "$(dirname "$ENV_FILE")"
-  setup_tailscale
+  setup_netbird
   setup_token
   setup_claude_repo
   setup_env

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ---------------------------------------------------------------------------
 #  agent-hub-install.sh : s'exécute DANS un LXC Debian 12 neuf, en root.
-#  Installe Node 22, Tailscale, Claude Code (sous « agenthub ») et Agent Hub.
+#  Installe Node 22, NetBird, Caddy, Claude Code (sous « agenthub ») et Agent Hub.
 #  Rien ici ne demande de saisie : la mise en service (comptes et secrets) se
 #  fait ensuite avec « agent-hub-setup ».
 #
@@ -27,7 +27,7 @@ node_ok() {
 section "Système de base"
 run "apt update" apt-get -qq update
 run "apt upgrade" apt-get -qq -y upgrade
-run "paquets de base" apt-get -qq install -y adduser ca-certificates curl git iproute2 openssh-client nano tzdata
+run "paquets de base" apt-get -qq install -y adduser ca-certificates curl gnupg openssl git iproute2 openssh-client nano tzdata
 ln -sf "/usr/share/zoneinfo/${AGENTHUB_TZ:-Europe/Paris}" /etc/localtime
 
 section "Node 22"
@@ -38,10 +38,8 @@ fi
 node_ok || die "Node 22.12 ou plus récent est nécessaire (trouvé : $(node --version 2>/dev/null || echo aucun))."
 [[ -x /usr/bin/node ]] || die "Le service attend Node dans /usr/bin/node."
 
-section "Tailscale"
-if ! command -v tailscale >/dev/null 2>&1; then
-  run "installation de Tailscale" bash -c "set -o pipefail; curl -fsSL https://tailscale.com/install.sh | sh"
-fi
+section "NetBird et Caddy"
+ensure_network_tools
 
 section "Utilisateur « agenthub » (sans mot de passe ni sudo)"
 id agenthub >/dev/null 2>&1 || run "création de l'utilisateur" adduser --disabled-password --gecos "" agenthub
