@@ -74,6 +74,8 @@ setup_token() {
     [[ "$keep" =~ ^[nN] ]] || { msg_ok "Jeton conservé"; return; }
   fi
   msg_info "Suivez les instructions de Claude. Un jeton s'affichera à la fin : copiez-le."
+  # Le tilde est développé par le shell d'agenthub.
+  # shellcheck disable=SC2088
   as_agent '~/.local/bin/claude setup-token'
   while true; do
     read -rsp "    Collez le jeton (invisible) puis Entrée : " token; echo
@@ -147,6 +149,7 @@ setup_env() {
   msg_ok "Configuration écrite ($ENV_FILE, lisible par root seul)"
 
   msg_info "Vérification des permissions des agents (six tours courts sur l'abonnement)"
+  # shellcheck source=/dev/null
   if ! (set -a; . "$ENV_FILE"; set +a; cd "$APP_DIR" && su agenthub -c 'npm run verifier-permissions'); then
     die "Permissions non vérifiées : le service n'est pas activé. Corrigez puis relancez agent-hub-setup."
   fi

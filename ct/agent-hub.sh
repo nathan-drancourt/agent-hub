@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Les variables var_* et APP sont lues par misc/build.func.
+# shellcheck disable=SC2034
 # ---------------------------------------------------------------------------
 #  Agent Hub — script utilitaire Proxmox VE
 #  Crée un conteneur Debian non privilégié et y installe Agent Hub : tes agents

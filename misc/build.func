@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Les variables var_* sont définies par ct/agent-hub.sh avant l'appel.
+# shellcheck disable=SC2154
 # build.func - cadre autonome de construction du LXC Agent Hub.
 # Style inspiré de Proxmox VE Community Scripts (community-scripts.org) mais
 # sans aucune dépendance amont à l'exécution.
@@ -158,8 +160,7 @@ build_container() {
 
   msg_info "Démarrage du conteneur"
   pct start "$CT_ID"
-  local i
-  for i in $(seq 1 30); do
+  for _ in $(seq 1 30); do
     pct exec "$CT_ID" -- getent hosts deb.debian.org &>/dev/null && break
     sleep 2
   done
