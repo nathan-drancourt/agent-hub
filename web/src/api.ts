@@ -14,6 +14,9 @@ export class ApiError extends Error {
 
 /** Au-delà, une lecture est abandonnée : après un réveil du téléphone, une requête peut ne jamais aboutir. */
 const READ_TIMEOUT_MS = 15_000;
+/** Pour que l'écran de lancement ne reste pas bloqué : un envoi de 10 Mo en 4G faible prend son temps. */
+const CREATE_TIMEOUT_MS = 20_000;
+const UPLOAD_TIMEOUT_MS = 120_000;
 
 async function request<T>(url: string, init: RequestInit): Promise<T> {
   let res: Response;
@@ -34,13 +37,12 @@ async function request<T>(url: string, init: RequestInit): Promise<T> {
 
 const read = <T>(url: string) => request<T>(url, { signal: AbortSignal.timeout(READ_TIMEOUT_MS) });
 
-const post = <T>(url: string, json?: unknown) =>
-  request<T>(
-    url,
-    json === undefined
-      ? { method: 'POST' }
-      : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(json) },
-  );
+const post = <T>(url: string, json?: unknown, timeoutMs?: number) =>
+  request<T>(url, {
+    method: 'POST',
+    ...(json !== undefined && { headers: { 'content-type': 'application/json' }, body: JSON.stringify(json) }),
+    ...(timeoutMs !== undefined && { signal: AbortSignal.timeout(timeoutMs) }),
+  });
 
 const runUrl = (id: string) => `/api/runs/${encodeURIComponent(id)}`;
 
@@ -48,7 +50,7 @@ export const api = {
   agents: () => read<AgentView[]>('/api/agents'),
   runs: () => read<Run[]>('/api/runs'),
   run: (id: string, after = 0) => read<{ run: Run; events: Ev[] }>(`${runUrl(id)}?after=${after}`),
-  create: (agentId: string, input: Record<string, string>) => post<Run>('/api/runs', { agentId, input }),
+  create: (agentId: string, input: Record<string, string>) => post<Run>('/api/runs', { agentId, input }, CREATE_TIMEOUT_MS),
   answer: (id: string, text: string) => post<Run>(`${runUrl(id)}/answer`, { text }),
   retouch: (id: string, text: string) => post<Run>(`${runUrl(id)}/retouch`, { text }),
   cancel: (id: string) => post<Run>(`${runUrl(id)}/cancel`),
@@ -60,6 +62,7 @@ export const api = {
       method: 'POST',
       headers: { 'content-type': 'application/octet-stream' },
       body: file,
+      signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MS),
     }),
   files: (id: string) => read<{ name: string; size: number }[]>(`${runUrl(id)}/files`),
   fileUrl: (id: string, name: string) => `${runUrl(id)}/files/download?name=${encodeURIComponent(name)}`,

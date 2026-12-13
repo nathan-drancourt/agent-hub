@@ -3,6 +3,7 @@ import { ApplyResponse } from './components/useRequest.js';
 import { parseRoute } from './route.js';
 import { Detail } from './screens/Detail.js';
 import { Home } from './screens/Home.js';
+import { Launch } from './screens/Launch.js';
 import { useHub } from './useHub.js';
 
 const onHashChange = (notify: () => void) => {
@@ -23,7 +24,9 @@ export function App() {
         )}
         {route.page === 'home' ? (
           <Home state={state} />
-        ) : route.page === 'run' || route.page === 'agent' ? (
+        ) : route.page === 'launch' ? (
+          <Launch state={state} agent={route.agent} />
+        ) : (
           <Detail
             key={`${route.page}/${route.id}`}
             state={state}
@@ -31,13 +34,6 @@ export function App() {
             loadEvents={loadEvents}
             closeEvents={closeEvents}
           />
-        ) : (
-          <>
-            <a className="back" href="#/">
-              <span aria-hidden="true">‹ </span>Accueil
-            </a>
-            <p className="empty">Cet écran arrive bientôt.</p>
-          </>
         )}
       </main>
     </ApplyResponse>

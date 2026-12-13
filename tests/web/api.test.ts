@@ -46,3 +46,10 @@ test('requêtes : adresses, méthodes et corps attendus par le serveur', async (
   expect(fetch.mock.calls[3]![1]!.body).toBeUndefined();
   expect(fetch.mock.calls[4]![1]!.headers).toEqual({ 'content-type': 'application/octet-stream' });
 });
+
+test('envoi et lancement sont abandonnés après un délai, pour ne pas bloquer l’écran', async () => {
+  const fetch = answer('{}');
+  await api.create('fake', { idee: 'x' });
+  await api.upload(new File(['abc'], 'a.txt'));
+  for (const [, init] of fetch.mock.calls) expect(init!.signal).toBeInstanceOf(AbortSignal);
+});

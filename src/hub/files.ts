@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 export const UPLOAD_MAX_BYTES = 10 * 1024 * 1024;
-const UPLOAD_EXTENSIONS = new Set(['.pdf', '.md', '.txt', '.png', '.jpg', '.jpeg']);
+export const UPLOAD_EXTENSIONS = new Set(['.pdf', '.md', '.txt', '.png', '.jpg', '.jpeg']);
 const DELIVERABLE_EXTENSIONS = new Set(['.md', '.txt', '.json', '.csv', '.docx', '.pdf', '.html']);
 const DELIVERABLE_DEPTH = 3;
 /** Sous la limite de 255 octets d'un nom de fichier, avec de la marge. */

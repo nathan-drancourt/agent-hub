@@ -1010,3 +1010,295 @@ button:focus-visible {
     box-shadow: 0 0 0 7px rgb(88 166 255 / 0%);
   }
 }
+
+/* Lancement : l'agent, la demande, les options, puis un seul grand bouton. */
+.launch-bar h1 {
+  font-size: 1.25rem;
+}
+
+/* Une croix dessinée dans une cible de 44 px : fermer l'écran, retirer une pièce. */
+.cross {
+  position: relative;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.cross::before,
+.cross::after {
+  content: '';
+  position: absolute;
+  top: 21px;
+  left: 13px;
+  width: 18px;
+  height: 2px;
+  border-radius: 1px;
+  background: currentColor;
+  transform: rotate(45deg);
+}
+
+.cross::after {
+  transform: rotate(-45deg);
+}
+
+.launch-bar .cross {
+  margin-right: -10px;
+}
+
+.agent-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+  margin: 0 0 14px;
+  padding: 0;
+  border: 0;
+}
+
+.agent-chips legend {
+  position: absolute;
+  overflow: hidden;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+}
+
+.agent-chip,
+.option {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.agent-chip {
+  gap: 8px;
+  background: var(--surface);
+}
+
+/* La pastille porte la couleur du personnage de l'agent. */
+.agent-chip::before {
+  content: '';
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background-color: var(--agent);
+}
+
+.agent-chip:has(:checked) {
+  border-color: var(--agent);
+  background: color-mix(in srgb, var(--agent) 24%, var(--surface));
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--agent);
+}
+
+/* Le vrai champ couvre toute la pastille, invisible : la cible est la pastille entière. */
+.agent-chip input,
+.option input,
+.attach input,
+.attachment-name input {
+  position: absolute;
+  /* Déborde de la bordure : la cible garde les 44 px de la pastille. */
+  inset: -1px;
+  width: calc(100% + 2px);
+  height: calc(100% + 2px);
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.agent-chip:has(:focus-visible),
+.option:has(:focus-visible),
+.attach:has(:focus-visible),
+.attachment-name:has(:focus-visible),
+.field textarea:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+
+.cross:focus-visible {
+  outline: 2px solid var(--blue);
+}
+
+.launch-fields {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.launch-fields:disabled {
+  opacity: 0.6;
+}
+
+.card {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+}
+
+.card .section-title {
+  width: 100%;
+  margin: 0;
+}
+
+.card .failure,
+.card .hint {
+  width: 100%;
+  margin: 0;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+
+.field label {
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+/* 16 px au moins : en dessous, iOS zoome sur le champ. La zone grandit avec le texte. */
+.field textarea {
+  field-sizing: content;
+  width: 100%;
+  min-height: 9rem;
+  max-height: 40vh;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 1rem;
+  line-height: 1.45;
+  resize: vertical;
+}
+
+/* « Dicter » et « 📎 » se partagent la ligne sous le texte. */
+.card .button {
+  gap: 7px;
+}
+
+.card > .dictate,
+.attach {
+  display: flex;
+  flex: 1 1 8rem;
+}
+
+.attach .button {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+
+.button.listening {
+  background: color-mix(in srgb, var(--bad) 22%, var(--surface));
+  box-shadow: inset 0 0 0 1px var(--bad);
+}
+
+.attachment {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+}
+
+.attachment-name {
+  position: relative;
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  min-height: 52px;
+  padding: 6px 0 6px 12px;
+  border-radius: 10px;
+}
+
+.attachment-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.attachment-label {
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
+.attachment-file {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 0.875rem;
+}
+
+.hint {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+
+.choice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.choice-name {
+  min-width: 4.5rem;
+  font-size: 0.875rem;
+}
+
+.option:has(:checked) {
+  border-color: var(--blue);
+  background: color-mix(in srgb, var(--blue) 20%, transparent);
+  color: var(--blue);
+}
+
+.launch-note {
+  margin: 0 0 8px;
+}
+
+.button.launch {
+  width: 100%;
+  min-height: 52px;
+  font-size: 1rem;
+}
+
+.button.launch:disabled {
+  background: var(--border);
+  color: var(--muted);
+  opacity: 1;
+}
