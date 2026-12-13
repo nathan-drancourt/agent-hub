@@ -8,12 +8,13 @@ Les blocs `bash` s'exécutent en `root` sur le LXC et les blocs `powershell` sur
 
 Créez un conteneur Debian (12 ou 13) avec 4 vCPU, 8 Go de mémoire et 30 Go de disque.
 
-Sur Proxmox avec un conteneur non privilégié, activez l'option `nesting` (le service utilise `ProtectSystem` et `PrivateTmp`) et donnez accès à `/dev/net/tun` pour Tailscale. Ajoutez ces lignes à `/etc/pve/lxc/<id>.conf` sur l'hôte puis redémarrez le conteneur.
+Sur Proxmox avec un conteneur non privilégié, activez l'option `nesting` (le service utilise `ProtectSystem` et `PrivateTmp`) et donnez accès à `/dev/net/tun` pour Tailscale. Ajoutez ces lignes à `/etc/pve/lxc/<id>.conf` sur l'hôte puis redémarrez le conteneur. La dernière fait démarrer le conteneur avec l'hyperviseur, ce qui n'est **pas** le cas par défaut : c'est la case **Start at boot** de l'onglet **Options** du conteneur. Sans elle le Hub reste éteint après une coupure de courant ou un redémarrage de Proxmox.
 
 ```
 features: nesting=1
 lxc.cgroup2.devices.allow: c 10:200 rwm
 lxc.mount.entry: /dev/net/tun dev/net/tun none bind,create=file
+onboot: 1
 ```
 
 Dans le conteneur, installez les paquets de base et réglez le fuseau horaire (les notifications affichent l'heure locale du serveur).
@@ -67,7 +68,17 @@ tailscale ip -4
 
 `tailscale up` affiche un lien : ouvrez-le dans le navigateur de votre ordinateur pour autoriser la machine. L'adresse affichée par `tailscale ip -4` est la valeur `<ip-tailscale>` de la suite. Dans la console d'administration Tailscale, désactivez l'expiration de clé pour cette machine afin qu'elle ne sorte pas du réseau au bout de quelques mois.
 
-Vérifiez ensuite l'accès SSH depuis votre ordinateur. La commande doit ouvrir une session sans demander le mot de passe de `root` (la phrase secrète de votre clé peut être demandée).
+### Installer Tailscale sur votre ordinateur
+
+L'adresse `<ip-tailscale>` n'est joignable que depuis un appareil connecté à votre réseau Tailscale. Sur votre ordinateur Windows, téléchargez Tailscale depuis <https://tailscale.com/download/windows>, installez-le et connectez-vous **avec le même compte** que pour le LXC. Si un autre VPN est actif sur l'ordinateur, coupez-le : il peut bloquer Tailscale. Ouvrez ensuite une nouvelle fenêtre PowerShell.
+
+```powershell
+tailscale status
+```
+
+Résultat attendu : la liste contient votre ordinateur et le LXC.
+
+Vérifiez enfin l'accès SSH depuis votre ordinateur. La commande doit ouvrir une session sans demander le mot de passe de `root` (la phrase secrète de votre clé peut être demandée).
 
 ```powershell
 ssh root@<ip-tailscale>
@@ -108,11 +119,28 @@ Les deux dossiers doivent exister avant le démarrage du service.
 
 ## 5. Installer Claude Code sous `agenthub`
 
+Dans cette étape et la suivante, `su - agenthub` change d'utilisateur. Lancez cette commande **seule** puis vérifiez l'invite : des lignes collées en même temps qu'elle peuvent s'exécuter en `root`.
+
 ```bash
 su - agenthub
+```
+
+Vérifiez que l'invite commence par `agenthub@` avant de continuer.
+
+```bash
 curl -fsSL https://claude.ai/install.sh | bash
 ~/.local/bin/claude --version
+```
+
+Lancez ensuite la commande suivante seule, car elle attend vos réponses.
+
+```bash
 ~/.local/bin/claude setup-token
+```
+
+Une fois le jeton mis de côté, revenez à `root`.
+
+```bash
 exit
 ```
 
@@ -204,6 +232,11 @@ Si `origin` existe déjà, utilisez `git remote set-url origin <url-du-depot-pri
 
 ```bash
 su - agenthub
+```
+
+Vérifiez que l'invite commence par `agenthub@` avant de continuer.
+
+```bash
 ssh-keygen -t ed25519 -N "" -f ~/.ssh/id_ed25519 -C "agent-hub"
 cat ~/.ssh/id_ed25519.pub
 ```
@@ -212,20 +245,33 @@ Sur GitHub, ouvrez le dépôt puis **Settings > Deploy keys > Add deploy key**. 
 
 ### Cloner
 
-Toujours sous `agenthub`. L'installation de Claude Code a déjà créé `~/.claude`, qu'il faut mettre de côté.
+Toujours sous `agenthub` : vérifiez que l'invite commence encore par `agenthub@` (sinon relancez `su - agenthub` seul). L'installation de Claude Code a déjà créé `~/.claude`, qu'il faut mettre de côté.
 
 ```bash
 [ -d ~/.claude ] && mv ~/.claude ~/.claude.avant
+```
+
+Clonez avec la commande suivante seule, car ce premier accès pose une question.
+
+```bash
 git clone git@github.com:<compte>/<depot-claude>.git ~/.claude
+```
+
+Comparez l'empreinte affichée avec celle que GitHub publie dans sa documentation avant de répondre `yes`. Ce premier accès doit être fait à la main car le service ne peut pas répondre à cette question. Une fois le clonage terminé :
+
+```bash
 cd ~/.claude
 git config pull.ff only
 mkdir -p ~/.claude/linkedin ~/.claude/cv
 git pull
 git push --dry-run
-exit
 ```
 
-Au premier accès SSH, comparez l'empreinte affichée avec celle que GitHub publie dans sa documentation avant de répondre `yes`. Ce premier accès doit être fait à la main car le service ne peut pas répondre à cette question.
+Revenez à `root`.
+
+```bash
+exit
+```
 
 Résultat attendu : `git pull` et `git push --dry-run` réussissent sans rien demander. Les dossiers `linkedin` et `cv` doivent exister, sinon les agents correspondants ne peuvent pas démarrer.
 
@@ -386,10 +432,10 @@ systemctl daemon-reload
 systemctl enable --now agent-hub
 systemctl status agent-hub --no-pager
 journalctl -u agent-hub -n 50 --no-pager
-curl http://127.0.0.1:8787/api/agents
+curl --retry 5 --retry-connrefused http://127.0.0.1:8787/api/agents
 ```
 
-Résultat attendu : le service est `active (running)`, le journal affiche `Agent Hub à l'écoute sur http://127.0.0.1:8787` et la dernière commande renvoie la liste des agents, qui contient `linkedin-post`, `cv-audit` et `fake` (une fiche d'essai nommée « Agent factice »). Sinon la ligne `Démarrage impossible : …` du journal donne la cause.
+Résultat attendu : le service est `active (running)`, le journal affiche `Agent Hub à l'écoute sur http://127.0.0.1:8787` et la dernière commande renvoie la liste des agents, qui contient `linkedin-post` et `cv-audit`. Sinon la ligne `Démarrage impossible : …` du journal donne la cause.
 
 ## 11. Publier en HTTPS avec `tailscale serve`
 
@@ -484,7 +530,13 @@ Depuis votre ordinateur **connecté à Tailscale**, le port du Hub ne doit pas r
 curl.exe --max-time 5 http://<ip-tailscale>:8787/api/agents
 ```
 
-Puis depuis une machine du réseau local avec **Tailscale désactivé** :
+Puis depuis une machine du réseau local avec **Tailscale désactivé**. Vérifiez d’abord que cette machine atteint bien le LXC, sinon les échecs qui suivent ne prouveraient rien.
+
+```powershell
+Test-NetConnection <ip-locale-du-lxc> -Port 22
+```
+
+Résultat attendu : `TcpTestSucceeded : True`. Testez ensuite le Hub.
 
 ```powershell
 curl.exe --max-time 5 https://<machine>.<tailnet>.ts.net/api/agents
@@ -492,7 +544,7 @@ curl.exe --max-time 5 http://<ip-locale-du-lxc>:8787/api/agents
 curl.exe --max-time 5 https://<ip-locale-du-lxc>/api/agents
 ```
 
-Résultat attendu : les quatre commandes échouent avec un nom introuvable (`curl: (6)`), une connexion refusée (`curl: (7)`) ou un délai dépassé (`curl: (28)`). Une liste d'agents ou une erreur de certificat signifie que quelque chose répond. Une erreur portant sur un paramètre signifie que le test n'a pas eu lieu.
+Résultat attendu : cet appel et celui fait avec Tailscale échouent tous les quatre avec un nom introuvable (`curl: (6)`), une connexion refusée (`curl: (7)`) ou un délai dépassé (`curl: (28)`). Une liste d'agents ou une erreur de certificat signifie que quelque chose répond. Une erreur portant sur un paramètre signifie que le test n'a pas eu lieu.
 
 Vérifiez enfin que tout revient après un redémarrage du conteneur.
 
@@ -508,6 +560,14 @@ tailscale serve status
 ```
 
 Résultat attendu : `active` et la même publication qu'à l'étape 11.
+
+Ce test redémarre seulement le conteneur : il ne prouve **pas** que le conteneur démarre avec l'hyperviseur. Contrôlez-le sur l'hôte Proxmox.
+
+```bash
+grep onboot /etc/pve/lxc/<id>.conf
+```
+
+Résultat attendu : `onboot: 1` (voir l’étape 1).
 
 ## Validations à faire au premier essai
 
@@ -574,7 +634,7 @@ Pendant qu'un lancement est à l'état `running`, par exemple juste après avoir
 
 ```bash
 systemctl restart agent-hub
-curl http://127.0.0.1:8787/api/runs/<id>
+curl --retry 5 --retry-connrefused http://127.0.0.1:8787/api/runs/<id>
 ```
 
 Résultat attendu : le lancement repasse par `queued` puis `running` et se termine. Un **premier** tour interrompu reprend aussi, car l'identifiant de session est enregistré dès le début du tour. Testez également ce cas.
@@ -595,13 +655,39 @@ rm /home/agenthub/.claude/.git/index.lock
 
 ## Appliquer une correction
 
-Après une correction du code, mettez à jour `/opt/agent-hub`. Avec la méthode A, poussez la correction puis lancez `git pull` dans ce dossier. Avec la méthode B, refaites l'archive et son extraction (avec le `chown` et le `chmod`). Reconstruisez ensuite et recopiez l'unité systemd au cas où elle aurait changé.
+Arrêtez d’abord le service : il ne doit pas tourner pendant que son code change. Un lancement en cours reprendra au redémarrage.
 
 ```bash
-cd /opt/agent-hub
-npm ci --include=dev && npm run build
-cp deploy/agent-hub.service /etc/systemd/system/
-systemctl daemon-reload && systemctl restart agent-hub
+systemctl stop agent-hub
 ```
 
-Si votre installation date d'une version où `HOST` était l'adresse Tailscale, mettez `HOST=127.0.0.1` dans `/etc/agent-hub/env`, ajoutez `PUBLIC_URL` et `WEB_DIR`, puis suivez l'activation HTTPS de l'étape 3 et l'étape 11.
+Mettez ensuite à jour `/opt/agent-hub`. Avec la méthode A, poussez la correction puis lancez `git pull` dans ce dossier. Avec la méthode B, refaites l’archive et son extraction (avec le `chown` et le `chmod`). Reconstruisez enfin.
+
+```bash
+cd /opt/agent-hub &&
+  npm ci --include=dev &&
+  npm run build &&
+  cp deploy/agent-hub.service /etc/systemd/system/ &&
+  systemctl daemon-reload &&
+  systemctl start agent-hub
+systemctl is-active agent-hub
+```
+
+Résultat attendu : `active`. Le service ne redémarre que si toute la chaîne a réussi : en cas d’erreur il reste arrêté. Corrigez la cause puis relancez le bloc.
+
+### Installation faite avec une version sans HTTPS
+
+Si `HOST` contient encore l’adresse Tailscale, modifiez `/etc/agent-hub/env` : mettez `HOST=127.0.0.1` puis ajoutez `PUBLIC_URL` et `WEB_DIR` (étape 7).
+
+```bash
+nano /etc/agent-hub/env
+```
+
+Relancez aussitôt le service, sinon il garde l’ancienne configuration.
+
+```bash
+systemctl restart agent-hub
+curl --retry 5 --retry-connrefused http://127.0.0.1:8787/api/agents
+```
+
+Faites ensuite l’activation HTTPS de l’étape 3 puis l’étape 11.

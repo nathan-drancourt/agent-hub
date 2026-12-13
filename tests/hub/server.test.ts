@@ -5,7 +5,8 @@ import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import WebSocket from 'ws';
-import { loadSheets, parseSheet, type AgentSheet } from '../../src/agents/sheet.js';
+import { parseSheet, type AgentSheet } from '../../src/agents/sheet.js';
+import { testSheets } from '../fiches.js';
 import { Bus } from '../../src/bus.js';
 import type { Config } from '../../src/config.js';
 import { openDb } from '../../src/db.js';
@@ -34,7 +35,7 @@ const enqueue = async (idee: string): Promise<Run> =>
 beforeEach(() => {
   bus = new Bus();
   repo = new RunRepo(openDb(':memory:'), bus, () => NOW);
-  sheets = loadSheets('agents');
+  sheets = testSheets();
   sheets.set(
     'choix',
     parseSheet(

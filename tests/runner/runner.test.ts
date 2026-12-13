@@ -5,7 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { afterEach, beforeEach, expect, test } from 'vitest';
-import { loadSheets, type AgentSheet } from '../../src/agents/sheet.js';
+import type { AgentSheet } from '../../src/agents/sheet.js';
+import { testSheets } from '../fiches.js';
 import { Bus } from '../../src/bus.js';
 import type { Config } from '../../src/config.js';
 import { openDb } from '../../src/db.js';
@@ -63,7 +64,7 @@ beforeEach(() => {
   delays = [];
   spawned = [];
   repo = new RunRepo(openDb(':memory:'), new Bus(), () => NOW);
-  sheets = loadSheets('agents');
+  sheets = testSheets();
   config = {
     host: '127.0.0.1',
     port: 0,

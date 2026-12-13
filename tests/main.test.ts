@@ -68,7 +68,7 @@ function seed(...runs: Seed[]): void {
 
 const startHub = async (): Promise<Hub> => {
   hub = await start(
-    { HOST: '127.0.0.1', PORT: '0', DB_PATH: tmpDb, AGENTS_DIR: 'agents' },
+    { HOST: '127.0.0.1', PORT: '0', DB_PATH: tmpDb, AGENTS_DIR: 'tests/fixtures/agents' },
     {
       spawn: recordingSpawn,
       git: okGit,
@@ -153,7 +153,7 @@ test('secrets de la configuration : jamais commités dans ~/.claude', async () =
   };
   seed({ id: 'r1', agentId: 'fake', state: 'running' });
   hub = await start(
-    { HOST: '127.0.0.1', PORT: '0', DB_PATH: tmpDb, AGENTS_DIR: 'agents', CLAUDE_CODE_OAUTH_TOKEN: jeton },
+    { HOST: '127.0.0.1', PORT: '0', DB_PATH: tmpDb, AGENTS_DIR: 'tests/fixtures/agents', CLAUDE_CODE_OAUTH_TOKEN: jeton },
     { spawn: recordingSpawn, git, now: () => NOW, setTimer: () => null },
   );
   await hub.runner.idle();
@@ -177,7 +177,7 @@ test('point d\'entrée reconnu quand le chemin passe par un lien', async () => {
 
 test('garde d’origine : HOST, localhost, 127.0.0.1 et l’hôte de PUBLIC_URL seulement', async () => {
   hub = await start(
-    { HOST: '127.0.0.1', PORT: '0', DB_PATH: tmpDb, AGENTS_DIR: 'agents', PUBLIC_URL: 'https://Hub.Example.ts.net/' },
+    { HOST: '127.0.0.1', PORT: '0', DB_PATH: tmpDb, AGENTS_DIR: 'tests/fixtures/agents', PUBLIC_URL: 'https://Hub.Example.ts.net/' },
     { spawn: recordingSpawn, git: okGit, now: () => NOW, setTimer: () => null },
   );
   const statut = async (host: string) =>
@@ -189,7 +189,7 @@ test('garde d’origine : HOST, localhost, 127.0.0.1 et l’hôte de PUBLIC_URL 
 test('WEB_DIR : l’interface construite est servie par le Hub', async () => {
   fs.writeFileSync(path.join(dir, 'index.html'), 'interface');
   hub = await start(
-    { HOST: '127.0.0.1', PORT: '0', DB_PATH: tmpDb, AGENTS_DIR: 'agents', WEB_DIR: dir },
+    { HOST: '127.0.0.1', PORT: '0', DB_PATH: tmpDb, AGENTS_DIR: 'tests/fixtures/agents', WEB_DIR: dir },
     { spawn: recordingSpawn, git: okGit, now: () => NOW, setTimer: () => null },
   );
   const res = await hub.app.inject({ url: '/', headers: { host: '127.0.0.1' } });

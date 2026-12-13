@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { expect, test } from 'vitest';
 import { loadSheets } from '../../src/agents/sheet.js';
+import { testSheets } from '../fiches.js';
 import { buildClaudeArgs, buildInitialPrompt, parseOutcome, SYSTEM_APPEND } from '../../src/runner/command.js';
 import { PERMISSION_HOOK, permissionEnv, permissionSettings } from '../../src/runner/permissions.js';
 
@@ -85,7 +86,7 @@ test('prompt sans skills et entrées dans l’ordre de la fiche', () => {
   expect(buildInitialPrompt(s, { format: 'post', idee: 'A' })).toBe('Ton idée : A\nFormat : post');
 });
 
-const fake = loadSheets('agents').get('fake')!;
+const fake = testSheets().get('fake')!;
 
 test('fiche sans ecriture : mode default, MCP vide et hooks quand même, seulement la liste des skills', () => {
   const args = buildClaudeArgs(fake, null);

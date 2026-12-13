@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { expect, test } from 'vitest';
 import { loadSheets, parseSheet } from '../../src/agents/sheet.js';
+import { testSheets } from '../fiches.js';
 
 const fiche = (dossier: string, livrable = 'texte') =>
   `nom: X\ncouleur: "#0a66c2"\nskills: [lk-post]\ndossier: ${dossier}\nentrees: []\nlivrable: ${livrable}\npermissions: { allow: [Read] }`;
@@ -14,8 +15,9 @@ test('valeurs par défaut appliquées', () => {
 test('livrable inconnu refusé', () => expect(() => parseSheet('x', fiche('/tmp', 'video'))).toThrow());
 test('~ en tête de dossier remplacé par le dossier personnel', () =>
   expect(parseSheet('x', fiche('~/.claude/linkedin')).dossier).toBe(path.join(os.homedir(), '.claude/linkedin')));
-test('le dossier agents/ du dépôt se charge', () =>
-  expect([...loadSheets('agents').keys()]).toEqual(expect.arrayContaining(['linkedin-post', 'cv-audit', 'fake'])));
+// `agents/` est déployé tel quel en production : aucune fiche d'essai ne doit s'y trouver.
+test('le dossier agents/ du dépôt se charge, sans la fiche factice', () =>
+  expect([...loadSheets('agents').keys()]).toEqual(['cv-audit', 'linkedin-post']));
 test('fichiers non .yaml ignorés, fiche invalide nommée dans l’erreur', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fiches-'));
   try {
@@ -68,7 +70,7 @@ test('fiches du dépôt : dossier d’écriture, scripts, Write et Edit laissés
     ],
   });
   expect(fiches.get('cv-audit')).toMatchObject({ ecriture: path.join(os.homedir(), '.claude', 'cv'), scripts: [] });
-  expect(fiches.get('fake')).toMatchObject({ ecriture: null, scripts: [] });
+  expect(testSheets().get('fake')).toMatchObject({ ecriture: null, scripts: [] });
   for (const id of ['linkedin-post', 'cv-audit']) {
     expect(fiches.get(id)!.permissions.allow).not.toContain('Write');
     expect(fiches.get(id)!.permissions.allow).not.toContain('Edit');
