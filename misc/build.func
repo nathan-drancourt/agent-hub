@@ -1,0 +1,206 @@
+#!/usr/bin/env bash
+# build.func - cadre autonome de construction du LXC Agent Hub.
+# Style inspiré de Proxmox VE Community Scripts (community-scripts.org) mais
+# sans aucune dépendance amont à l'exécution.
+#
+# Chargé par ct/agent-hub.sh, qui définit SRC_DIR (copie du projet sur l'hôte).
+
+if [[ -t 2 ]]; then
+  YW=$'\033[33m'; GN=$'\033[1;92m'; RD=$'\033[01;31m'; BL=$'\033[36m'
+  CL=$'\033[m'; BOLD=$'\033[1m'
+else
+  YW=""; GN=""; RD=""; BL=""; CL=""; BOLD=""
+fi
+CM="${GN}✔${CL}"; CROSS="${RD}✗${CL}"; INFO="${BL}i${CL}"
+BACKTITLE="LXC Agent Hub"
+
+msg_info()  { echo -e " ${YW}➜ ${CL}${1-}"; }
+msg_ok()    { echo -e " ${CM} ${GN}${1-}${CL}"; }
+msg_warn()  { echo -e " ${YW}! ${1-}${CL}"; }
+msg_error() { echo -e " ${CROSS} ${RD}${1-}${CL}"; }
+
+catch_errors() { set -Eeuo pipefail; trap 'error_handler $? $LINENO "$BASH_COMMAND"' ERR; }
+error_handler() {
+  local code=$1 line=$2 cmd=${3:-}
+  msg_error "Ligne ${line} : « ${cmd} » -> code ${code}"
+  if [[ -n "${CT_ID:-}" ]] && pct status "$CT_ID" &>/dev/null; then
+    msg_warn "Conteneur ${CT_ID} partiellement créé. Supprimez-le : pct stop ${CT_ID} ; pct destroy ${CT_ID}"
+  fi
+  exit "$code"
+}
+
+header_info() {
+  clear 2>/dev/null || true
+  cat <<'EOF'
+     _    ____ _____ _   _ _____   _   _ _   _ ____
+    / \  / ___| ____| \ | |_   _| | | | | | | | __ )
+   / _ \| |  _|  _| |  \| | | |   | |_| | | | |  _ \
+  / ___ \ |_| | |___| |\  | | |   |  _  | |_| | |_) |
+ /_/   \_\____|_____|_| \_| |_|   |_| |_|\___/|____/
+EOF
+  echo -e "${BL} Tes agents Claude depuis le téléphone  •  LXC Proxmox VE${CL}\n"
+}
+
+root_check() { [[ "$(id -u)" -eq 0 ]] || { msg_error "Lancez ce script en root sur l'hôte Proxmox VE."; exit 1; }; }
+pve_check() {
+  command -v pveversion &>/dev/null || { msg_error "« pveversion » introuvable : à lancer sur un nœud Proxmox VE."; exit 1; }
+  local v; v=$(pveversion | sed -n 's|.*pve-manager/\([0-9]*\).*|\1|p')
+  (( ${v:-0} >= 8 )) || msg_warn "Prévu pour PVE 8.x/9.x, version ${v:-inconnue} détectée. On continue."
+}
+arch_check() {
+  [[ "$(dpkg --print-architecture 2>/dev/null)" == "amd64" ]] || msg_warn "Seul amd64 est prévu."
+}
+pkg_check() {
+  local miss=() b
+  for b in whiptail pct pvesm pveam curl openssl tar; do command -v "$b" &>/dev/null || miss+=("$b"); done
+  if ((${#miss[@]})); then msg_error "Commandes manquantes : ${miss[*]}"; exit 1; fi
+  [[ -e /dev/net/tun || -n "${AGENTHUB_PVE_CONF_DIR:-}" ]] || { msg_error "/dev/net/tun absent sur l'hôte : Tailscale ne pourra pas fonctionner."; exit 1; }
+}
+
+ask() { # ask <titre> <question> <défaut>
+  whiptail --backtitle "$BACKTITLE" --title "$1" --inputbox "$2" 8 68 "$3" 3>&1 1>&2 2>&3
+}
+
+select_storage() {
+  local content="$1" list name choice menu=()
+  mapfile -t list < <(pvesm status --content "$content" 2>/dev/null | awk 'NR>1 {print $1}')
+  ((${#list[@]})) || { msg_error "Aucun stockage « ${content} »." >&2; exit 1; }
+  if ((${#list[@]} == 1)); then echo "${list[0]}"; return; fi
+  for name in "${list[@]}"; do menu+=("$name" ""); done
+  choice=$(whiptail --backtitle "$BACKTITLE" --title "Stockage « ${content} »" \
+    --menu "Choisissez le pool :" 16 60 8 "${menu[@]}" 3>&1 1>&2 2>&3) || exit 1
+  echo "$choice"
+}
+
+get_next_ctid() {
+  local id; id=$(pvesh get /cluster/nextid 2>/dev/null || true)
+  if [[ -z "$id" ]]; then id=100; while pct status "$id" &>/dev/null; do id=$((id + 1)); done; fi
+  echo "$id"
+}
+
+resolve_template() {
+  local store="$1" want ref line
+  msg_info "Actualisation du catalogue de modèles" >&2
+  pveam update &>/dev/null || true
+  want="${var_os}-${var_version}-standard"
+  ref=$(pveam available --section system 2>/dev/null | awk '{print $2}' \
+        | grep -E "^${want}_.*_amd64\.tar\.(zst|gz|xz)$" | sort -V | tail -n1) || true
+  [[ -n "$ref" ]] || { msg_error "Aucun modèle « ${want} » via pveam." >&2; exit 1; }
+  if ! pveam list "$store" 2>/dev/null | awk '{print $1}' | grep -q "/${ref}$"; then
+    msg_info "Téléchargement du modèle ${ref}" >&2
+    pveam download "$store" "$ref" >&2
+  fi
+  line=$(pveam list "$store" 2>/dev/null | awk '{print $1}' | grep "/${ref}$" | head -n1) || true
+  [[ -n "$line" ]] || line="${store}:vztmpl/${ref}"
+  echo "$line"
+}
+
+default_settings() {
+  CT_ID="$(get_next_ctid)"; CT_HOSTNAME="$var_hostname"
+  CORE_COUNT="$var_cpu"; RAM_SIZE="$var_ram"; DISK_SIZE="$var_disk"
+  BRG="$var_bridge"; NET="$var_net"; GATE=""
+  echo -e "${INFO} Réglages ${BOLD}par défaut${CL}"
+  echo -e "    CTID ${BOLD}${CT_ID}${CL} • ${BOLD}${var_os} ${var_version}${CL} • ${BOLD}${CORE_COUNT}${CL} vCPU • ${BOLD}${RAM_SIZE}${CL} Mio • ${BOLD}${DISK_SIZE}${CL} Go"
+  echo -e "    non privilégié • pont ${BOLD}${BRG}${CL} • réseau ${BOLD}${NET}${CL}\n"
+}
+
+advanced_settings() {
+  CT_ID=$(ask "ID DU CT" "ID du conteneur" "$(get_next_ctid)") || exit 1
+  CT_HOSTNAME=$(ask "NOM D'HÔTE" "Nom d'hôte (il deviendra public avec le certificat HTTPS)" "$var_hostname") || exit 1
+  CORE_COUNT=$(ask "CPU" "Cœurs vCPU" "$var_cpu") || exit 1
+  RAM_SIZE=$(ask "RAM" "RAM en Mio" "$var_ram") || exit 1
+  DISK_SIZE=$(ask "DISQUE" "Disque racine en Go" "$var_disk") || exit 1
+  BRG=$(ask "PONT" "Pont réseau" "$var_bridge") || exit 1
+  if whiptail --backtitle "$BACKTITLE" --title "RÉSEAU" --yesno "Utiliser le DHCP ?  (Non = IP fixe)" 8 60; then
+    NET="dhcp"; GATE=""
+  else
+    NET=$(ask "IP FIXE" "IP fixe CIDR, ex. 192.168.1.50/24" "192.168.1.50/24") || exit 1
+    GATE=$(ask "PASSERELLE" "Passerelle" "192.168.1.1") || exit 1
+  fi
+  whiptail --backtitle "$BACKTITLE" --title "CONFIRMATION" --yesno "Créer le CT ${CT_ID} (${CT_HOSTNAME}) ?" 10 58 \
+    || { msg_warn "Annulé."; exit 1; }
+}
+
+start() {
+  header_info
+  if whiptail --backtitle "$BACKTITLE" --title "INSTALLATEUR AGENT HUB" \
+     --yes-button "Par défaut" --no-button "Avancé" \
+     --yesno "Crée un LXC Debian et installe Agent Hub.\n\nRéglages PAR DÉFAUT ?" 11 64; then
+    default_settings
+  else
+    advanced_settings
+  fi
+}
+
+build_container() {
+  local template_storage container_storage template netline conf archive
+  template_storage="$(select_storage vztmpl)"
+  container_storage="$(select_storage rootdir)"
+  template="$(resolve_template "$template_storage")"
+
+  netline="name=eth0,bridge=${BRG}"
+  if [[ "$NET" == "dhcp" ]]; then netline+=",ip=dhcp"
+  else netline+=",ip=${NET}"; [[ -z "$GATE" ]] || netline+=",gw=${GATE}"; fi
+
+  msg_info "Création du LXC ${CT_ID} depuis ${template##*/}"
+  pct create "$CT_ID" "$template" \
+    --hostname "$CT_HOSTNAME" --cores "$CORE_COUNT" --memory "$RAM_SIZE" --swap 512 \
+    --rootfs "${container_storage}:${DISK_SIZE}" --net0 "$netline" --onboot "$var_onboot" \
+    --features "nesting=1" --unprivileged "$var_unprivileged" \
+    --tags "$var_tags" --ostype "$var_os" >/dev/null
+  # Tailscale a besoin de /dev/net/tun dans un conteneur non privilégié.
+  conf="${AGENTHUB_PVE_CONF_DIR:-/etc/pve/lxc}/${CT_ID}.conf"
+  {
+    echo "lxc.cgroup2.devices.allow: c 10:200 rwm"
+    echo "lxc.mount.entry: /dev/net/tun dev/net/tun none bind,create=file"
+  } >>"$conf"
+  msg_ok "Conteneur ${CT_ID} créé"
+
+  msg_info "Démarrage du conteneur"
+  pct start "$CT_ID"
+  local i
+  for i in $(seq 1 30); do
+    pct exec "$CT_ID" -- getent hosts deb.debian.org &>/dev/null && break
+    sleep 2
+  done
+  pct exec "$CT_ID" -- getent hosts deb.debian.org &>/dev/null \
+    || { msg_error "Pas de réseau dans le conteneur : vérifiez le pont ${BRG}."; exit 1; }
+  msg_ok "Conteneur en ligne"
+
+  # Le mot de passe passe par l'entrée standard, jamais par les arguments visibles avec « ps ».
+  CT_PASSWORD="$(openssl rand -base64 24 | tr -dc 'A-Za-z0-9' | cut -c1-20)"
+  printf 'root:%s\n' "$CT_PASSWORD" | pct exec "$CT_ID" -- chpasswd
+
+  msg_info "Copie du projet dans le conteneur"
+  archive="$(mktemp)"
+  tar -czf "$archive" -C "$SRC_DIR" \
+    --exclude=./node_modules --exclude=./dist --exclude=./.git --exclude=./.superpowers \
+    --exclude=./test-results --exclude=./playwright-report .
+  pct push "$CT_ID" "$archive" /root/agent-hub.tgz
+  rm -f "$archive"
+  pct exec "$CT_ID" -- bash -c "rm -rf /root/agent-hub-src && mkdir -p /root/agent-hub-src \
+    && tar -xzf /root/agent-hub.tgz -C /root/agent-hub-src --no-same-owner && rm /root/agent-hub.tgz"
+  msg_ok "Projet copié"
+
+  msg_info "Installation dans le conteneur (quelques minutes)"
+  pct exec "$CT_ID" -- env AGENTHUB_REPO_SLUG="$REPO_SLUG" AGENTHUB_REPO_BRANCH="$REPO_BRANCH" \
+    bash /root/agent-hub-src/install/agent-hub-install.sh
+  pct exec "$CT_ID" -- rm -rf /root/agent-hub-src
+  msg_ok "Agent Hub installé"
+}
+
+description() {
+  pct set "$CT_ID" -description "# Agent Hub
+
+Agents Claude pilotés depuis le téléphone, accessibles par Tailscale seulement.
+
+- \`agent-hub-setup\` : mise en service (Tailscale, Claude, dépôt ~/.claude, HTTPS)
+- \`agent-hub-update\` : mise à jour
+- Configuration : /etc/agent-hub/env
+- Source : ${REPO_URL}" 2>/dev/null || true
+
+  echo
+  msg_ok "Le conteneur ${BOLD}${CT_ID}${CL} est prêt. Il reste la mise en service."
+  echo -e "    ${INFO} Connexion   : ${BOLD}root${CL} / ${BOLD}${CT_PASSWORD}${CL}  (notez-le, il n'est pas conservé)"
+  echo -e "    ${INFO} Ensuite     : ${BOLD}pct enter ${CT_ID}${CL}  puis  ${BOLD}agent-hub-setup${CL}\n"
+}

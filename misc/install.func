@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# install.func - fonctions utilisées *dans* le conteneur par l'installation,
+# la mise en service et la mise à jour d'Agent Hub.
+# Contrairement à une boîte à outils, tout échec arrête le script : un Hub à
+# moitié installé ne doit pas démarrer.
+
+if [[ -t 1 ]]; then
+  YW=$'\033[33m'; GN=$'\033[1;92m'; RD=$'\033[01;31m'; BL=$'\033[36m'; CL=$'\033[m'; BOLD=$'\033[1m'
+else
+  YW=""; GN=""; RD=""; BL=""; CL=""; BOLD=""
+fi
+
+APP_DIR="${APP_DIR:-/opt/agent-hub}"
+LOG="${LOG:-/var/log/agent-hub-install.log}"
+
+msg_info()  { echo -e " ${YW}➜ ${CL}${1-}"; }
+msg_ok()    { echo -e " ${GN}✔ ${1-}${CL}"; }
+msg_warn()  { echo -e " ${YW}! ${1-}${CL}"; }
+msg_error() { echo -e " ${RD}✗ ${1-}${CL}"; }
+section()   { echo -e "\n${BL}${BOLD}== $* ==${CL}"; }
+die()       { msg_error "$1"; exit 1; }
+
+# run "<libellé>" cmd args... : journalise, affiche la fin du journal et s'arrête en cas d'échec.
+run() {
+  local label="$1"; shift
+  msg_info "$label"
+  if "$@" >>"$LOG" 2>&1; then
+    msg_ok "$label"
+  else
+    tail -n 25 "$LOG" >&2
+    die "$label : échec (journal complet : $LOG)"
+  fi
+}
+
+# install_code <source> : construit à côté puis remplace, pour que l'ancienne
+# version reste en service si la construction échoue.
+install_code() {
+  local src="$1" new="${APP_DIR}.new" old="${APP_DIR}.old"
+  [[ -f "$src/package.json" && -f "$src/deploy/agent-hub.service" ]] || die "Source incomplète : $src"
+  rm -rf "$new" "$old"
+  mkdir -p "$new"
+  cp -a "$src/." "$new/"
+  rm -rf "$new/node_modules" "$new/dist"
+  # Le code appartient à root : le service le lit sans pouvoir le modifier.
+  chown -R root:root "$new"
+  chmod -R u=rwX,go=rX "$new"
+  run "Dépendances (npm ci)" npm --prefix "$new" ci --include=dev
+  run "Construction (serveur et interface)" npm --prefix "$new" run build
+  [[ -f "$new/dist/main.js" && -f "$new/dist/web/index.html" ]] || die "Construction incomplète dans $new"
+  systemctl stop agent-hub >>"$LOG" 2>&1 || true
+  if [[ -d "$APP_DIR" ]]; then mv "$APP_DIR" "$old"; fi
+  mv "$new" "$APP_DIR"
+  rm -rf "$old"
+  install -m 0644 "$APP_DIR/deploy/agent-hub.service" /etc/systemd/system/agent-hub.service
+  install -m 0755 "$APP_DIR/tools/bin/agent-hub-setup" "$APP_DIR/tools/bin/agent-hub-update" /usr/local/sbin/
+  systemctl daemon-reload
+}

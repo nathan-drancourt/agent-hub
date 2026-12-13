@@ -1,0 +1,5 @@
+# Scripts exécutés sous Linux : toujours en LF, même écrits sous Windows.
+*.sh        text eol=lf
+*.func      text eol=lf
+*.service   text eol=lf
+tools/bin/* text eol=lf

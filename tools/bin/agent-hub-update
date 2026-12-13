@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# ---------------------------------------------------------------------------
+#  agent-hub-update : met à jour Agent Hub (root, dans le conteneur).
+#    agent-hub-update                  depuis le dépôt GitHub public
+#    agent-hub-update /tmp/hub.tar.gz  depuis une archive copiée sur la machine
+#  La base et la configuration ne sont pas touchées. Si la construction échoue,
+#  l'ancienne version reste en service.
+# ---------------------------------------------------------------------------
+set -Eeuo pipefail
+umask 022
+
+# Tout est dans une fonction : la mise à jour remplace ce fichier pendant qu'il tourne.
+main() {
+  [[ "$(id -u)" -eq 0 ]] || { echo "Lancez agent-hub-update en root." >&2; exit 1; }
+  local tmp archive="${1:-}"
+  tmp="$(mktemp -d)"
+  # shellcheck disable=SC2064
+  trap "rm -rf '$tmp'" EXIT
+  mkdir "$tmp/src"
+  if [[ -n "$archive" ]]; then
+    tar -xzf "$archive" -C "$tmp/src" --no-same-owner
+  else
+    REPO_SLUG="nathan-drancourt/agent-hub"; REPO_BRANCH="main"
+    # shellcheck source=/dev/null
+    if [[ -f /etc/agent-hub/source ]]; then source /etc/agent-hub/source; fi
+    curl -fsSL --retry 6 --retry-all-errors --retry-delay 4 \
+      "https://codeload.github.com/${REPO_SLUG}/tar.gz/refs/heads/${REPO_BRANCH}" -o "$tmp/r.tgz" \
+      || { echo "Téléchargement impossible (dépôt privé ?). Passez une archive en argument." >&2; exit 1; }
+    tar -xzf "$tmp/r.tgz" -C "$tmp/src" --strip-components=1 --no-same-owner
+  fi
+  # Les fonctions viennent de la nouvelle version.
+  # shellcheck source=/dev/null
+  source "$tmp/src/misc/install.func"
+  : >"$LOG"
+  install_code "$tmp/src"
+  if systemctl is-enabled agent-hub >/dev/null 2>&1; then
+    systemctl start agent-hub
+    sleep 2
+    systemctl is-active agent-hub >/dev/null || die "Le service ne redémarre pas : journalctl -u agent-hub -n 50"
+    msg_ok "Mise à jour terminée, service actif"
+  else
+    msg_warn "Mise à jour terminée. Le service n'est pas encore activé : agent-hub-setup"
+  fi
+}
+
+main "$@"; exit

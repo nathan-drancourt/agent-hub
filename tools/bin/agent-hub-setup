@@ -1,0 +1,209 @@
+#!/usr/bin/env bash
+# ---------------------------------------------------------------------------
+#  agent-hub-setup : mise en service, à lancer en root dans le conteneur.
+#  Relance possible à tout moment : ce qui est déjà fait est conservé.
+#  Les secrets sont saisis ici, jamais passés en argument d'une commande.
+# ---------------------------------------------------------------------------
+set -Eeuo pipefail
+
+APP_DIR="${APP_DIR:-/opt/agent-hub}"
+# shellcheck source=/dev/null
+source "$APP_DIR/misc/install.func"
+
+ENV_FILE="${ENV_FILE:-/etc/agent-hub/env}"
+AGENT_HOME="${AGENT_HOME:-/home/agenthub}"
+CLAUDE_DIR="$AGENT_HOME/.claude"
+
+pause() { read -rp "    Appuyez sur Entrée pour continuer… " _; }
+as_agent() { su - agenthub -c "$1"; }
+
+env_get() { [[ -f "$ENV_FILE" ]] && sed -n "s|^$1=||p" "$ENV_FILE" | tail -n1; return 0; }
+env_set() {
+  local tmp; tmp="$(mktemp "${ENV_FILE}.XXXXXX")"
+  if [[ -f "$ENV_FILE" ]]; then grep -v "^$1=" "$ENV_FILE" >"$tmp" || true; fi
+  printf '%s=%s\n' "$1" "$2" >>"$tmp"
+  chmod 600 "$tmp"
+  mv "$tmp" "$ENV_FILE"
+}
+env_default() { [[ -n "$(env_get "$1")" ]] || env_set "$1" "$2"; }
+
+# Lit « tailscale status --json » : état, nom de la machine sans point final, mode réseau.
+ts_field() {
+  tailscale status --json 2>/dev/null | node -e '
+    let s = "";
+    process.stdin.on("data", (d) => (s += d)).on("end", () => {
+      let j = {};
+      try { j = JSON.parse(s); } catch {}
+      const v = { state: j.BackendState, name: (j.Self?.DNSName ?? "").replace(/\.$/, ""), tun: j.TUN };
+      process.stdout.write(String(v[process.argv[1]] ?? ""));
+    });' "$1"
+}
+
+setup_tailscale() {
+  section "1/5 Tailscale"
+  if [[ "$(ts_field state)" != "Running" ]]; then
+    msg_info "Ouvrez le lien affiché pour autoriser cette machine."
+    tailscale up
+  fi
+  [[ "$(ts_field tun)" == "true" ]] \
+    || die "Tailscale tourne en réseau simulé : vérifiez les lignes /dev/net/tun du fichier .conf du conteneur."
+  msg_ok "Machine connectée ($(tailscale ip -4 | head -n1))"
+  cat <<EOF
+
+    Dans la console Tailscale (https://login.tailscale.com/admin) :
+      1. Machines : désactivez l'expiration de clé de cette machine.
+      2. Le nom de la machine deviendra PUBLIC avec le certificat HTTPS.
+         Renommez-la maintenant s'il contient quelque chose de personnel.
+      3. DNS : activez MagicDNS puis « Enable HTTPS ».
+
+EOF
+  pause
+  HOST_NAME="$(ts_field name)"
+  [[ "$HOST_NAME" == *.ts.net ]] || die "Nom Tailscale introuvable : activez MagicDNS puis relancez."
+  msg_ok "Nom de la machine : $HOST_NAME"
+}
+
+# Le fichier de configuration est relu par un shell : aucun caractère actif n'y entre.
+valid_token() { [[ "$1" =~ ^[A-Za-z0-9._~+/=-]+$ ]]; }
+
+setup_token() {
+  section "2/5 Abonnement Claude"
+  local token="" keep=""
+  if [[ -n "$(env_get CLAUDE_CODE_OAUTH_TOKEN)" ]]; then
+    read -rp "    Un jeton est déjà enregistré. Le garder ? [O/n] " keep
+    [[ "$keep" =~ ^[nN] ]] || { msg_ok "Jeton conservé"; return; }
+  fi
+  msg_info "Suivez les instructions de Claude. Un jeton s'affichera à la fin : copiez-le."
+  as_agent '~/.local/bin/claude setup-token'
+  while true; do
+    read -rsp "    Collez le jeton (invisible) puis Entrée : " token; echo
+    valid_token "$token" && break
+    msg_warn "Jeton vide, coupé ou contenant des caractères inattendus. Recommencez."
+  done
+  env_set CLAUDE_CODE_OAUTH_TOKEN "$token"
+  msg_ok "Jeton enregistré"
+}
+
+valid_repo_url() { [[ "$1" =~ ^git@github\.com:[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]]; }
+
+setup_claude_repo() {
+  section "3/5 Dépôt privé ~/.claude (skills et dossiers des agents)"
+  local url="" aside=""
+  if [[ ! -d "$CLAUDE_DIR/.git" ]]; then
+    cat <<EOF
+    Il faut un dépôt GitHub PRIVÉ contenant vos skills, préparé sur votre
+    ordinateur (étape 6 de deploy/INSTALL.md). Vérifiez qu'il ne contient aucun
+    identifiant ni secret.
+
+EOF
+    while true; do
+      read -rp "    Adresse SSH (git@github.com:compte/depot.git) : " url
+      valid_repo_url "$url" && break
+      msg_warn "Adresse attendue au format git@github.com:compte/depot.git"
+    done
+    [[ -f "$AGENT_HOME/.ssh/id_ed25519" ]] \
+      || as_agent 'mkdir -p -m 700 ~/.ssh && ssh-keygen -q -t ed25519 -N "" -f ~/.ssh/id_ed25519 -C agent-hub'
+    echo
+    cat "$AGENT_HOME/.ssh/id_ed25519.pub"
+    echo
+    echo "    GitHub > dépôt > Settings > Deploy keys > Add deploy key, avec « Allow write access »."
+    pause
+    if [[ -d "$CLAUDE_DIR" ]]; then
+      aside="$CLAUDE_DIR.avant.$(date +%s)"
+      mv "$CLAUDE_DIR" "$aside"
+    fi
+    echo "    Comparez l'empreinte affichée avec celle de la documentation GitHub avant de répondre yes."
+    if ! as_agent "git clone '$url' ~/.claude"; then
+      [[ -z "$aside" ]] || { rm -rf "$CLAUDE_DIR"; mv "$aside" "$CLAUDE_DIR"; }
+      die "Clonage impossible : vérifiez la clé de déploiement puis relancez."
+    fi
+    [[ -z "$aside" ]] || msg_info "Ancienne configuration conservée dans $aside"
+  fi
+  as_agent 'cd ~/.claude && git config pull.ff only && mkdir -p linkedin cv && git push --dry-run' \
+    || die "Le dépôt doit autoriser l'écriture (« Allow write access » sur la clé)."
+  local skill missing=()
+  for skill in lk-post lk-humain lk-plan cv-audit; do
+    [[ -f "$CLAUDE_DIR/skills/$skill/SKILL.md" ]] || missing+=("$skill")
+  done
+  if ((${#missing[@]})); then msg_warn "Skills absents du dépôt : ${missing[*]} (voir l'étape 6 du guide)."; fi
+  msg_ok "Dépôt prêt"
+}
+
+setup_env() {
+  section "4/5 Configuration et permissions"
+  env_set HOST 127.0.0.1
+  env_default PORT 8787
+  env_set PUBLIC_URL "https://$HOST_NAME"
+  env_default WEB_DIR "$APP_DIR/dist/web"
+  env_default DB_PATH /var/lib/agent-hub/hub.db
+  env_default AGENTS_DIR "$APP_DIR/agents"
+  env_default WORK_ROOT /srv/work
+  env_default CLAUDE_HOME "$CLAUDE_DIR"
+  env_default CLAUDE_BIN "$AGENT_HOME/.local/bin/claude"
+  env_default FILES_DIR /var/lib/agent-hub/files
+  env_default MAX_CONCURRENT 1
+  env_default QUOTA_RETRY_MINUTES 30
+  env_default NTFY_URL "https://ntfy.sh/$(head -c 512 /dev/urandom | tr -dc 'a-z0-9' | head -c 32)"
+  msg_ok "Configuration écrite ($ENV_FILE, lisible par root seul)"
+
+  msg_info "Vérification des permissions des agents (six tours courts sur l'abonnement)"
+  if ! (set -a; . "$ENV_FILE"; set +a; cd "$APP_DIR" && su agenthub -c 'npm run verifier-permissions'); then
+    die "Permissions non vérifiées : le service n'est pas activé. Corrigez puis relancez agent-hub-setup."
+  fi
+}
+
+start_and_publish() {
+  section "5/5 Service et HTTPS"
+  local port; port="$(env_get PORT)"
+  systemctl enable agent-hub >/dev/null 2>&1
+  systemctl restart agent-hub
+  curl -fsS --retry 10 --retry-delay 1 --retry-connrefused "http://127.0.0.1:${port}/api/agents" >/dev/null \
+    || die "Le Hub ne répond pas : journalctl -u agent-hub -n 50"
+  msg_ok "Service actif"
+
+  tailscale serve --bg "$port"
+  local status; status="$(tailscale serve status)"
+  if grep -qi 'funnel on' <<<"$status"; then
+    tailscale serve reset
+    die "Funnel était actif (accès depuis tout Internet) : publication coupée. Relancez agent-hub-setup."
+  fi
+  grep -q 'tailnet only' <<<"$status" || die "Publication non confirmée : tailscale serve status"
+  msg_ok "Publié sur votre réseau Tailscale seulement"
+
+  if ss -ltnH "sport = :$port" | awk '{print $4}' | grep -qv "^127\.0\.0\.1:$port\$"; then
+    die "Le port $port écoute hors de la boucle locale : systemctl stop agent-hub et vérifiez HOST."
+  fi
+}
+
+summary() {
+  cat <<EOF
+
+ ${BOLD}Agent Hub est en service.${CL}
+
+   Sur le téléphone, avec Tailscale actif (et aucun autre VPN) :
+     https://${HOST_NAME}
+     puis « Sur l'écran d'accueil » (iPhone) ou « Installer l'application » (Android).
+
+   Notifications : abonnez-vous dans l'application ntfy à
+     $(env_get NTFY_URL)
+   Ce nom est secret : qui le connaît lit vos notifications.
+
+   À savoir : tout appareil de votre réseau Tailscale peut lancer un agent.
+EOF
+}
+
+main() {
+  [[ "$(id -u)" -eq 0 ]] || die "Lancez agent-hub-setup en root."
+  [[ -t 0 ]] || die "agent-hub-setup pose des questions : lancez-le depuis « pct enter »."
+  umask 022
+  mkdir -p "$(dirname "$ENV_FILE")"
+  setup_tailscale
+  setup_token
+  setup_claude_repo
+  setup_env
+  start_and_publish
+  summary
+}
+
+# Rien ne s'exécute quand le fichier est chargé pour être testé.
+[[ "${AGENTHUB_SETUP_LIB:-}" == 1 ]] || main "$@"

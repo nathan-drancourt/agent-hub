@@ -1,0 +1,54 @@
+# Agent Hub : tes agents Claude depuis le téléphone
+
+Une commande sur l'hôte Proxmox crée un conteneur Debian non privilégié qui exécute tes agents Claude. Tu les lances et les suis depuis une application sur ton téléphone, accessible par Tailscale seulement.
+
+## Installation
+
+Sur l'hôte **Proxmox VE** (root), si ce dépôt est public :
+
+```bash
+bash -c "$(wget -qLO - https://raw.githubusercontent.com/nathan-drancourt/agent-hub/main/ct/agent-hub.sh)"
+```
+
+Sans GitHub, copie le projet sur l'hôte puis lance le script depuis la copie. Sur ton ordinateur (PowerShell, dans le dossier du projet) :
+
+```powershell
+tar -czf ../agent-hub.tar.gz --exclude=node_modules --exclude=dist --exclude=.git --exclude=.superpowers --exclude=test-results .
+scp ../agent-hub.tar.gz root@<ip-proxmox>:/tmp/
+```
+
+Puis sur l'hôte Proxmox :
+
+```bash
+mkdir -p /root/agent-hub && tar -xzf /tmp/agent-hub.tar.gz -C /root/agent-hub && bash /root/agent-hub/ct/agent-hub.sh
+```
+
+Le menu propose les réglages **par défaut** (Debian 12, 4 vCPU, 8 Gio, 30 Go, DHCP) ou **avancés**.
+
+## Mise en service
+
+```bash
+pct enter <ctid>
+agent-hub-setup
+```
+
+La commande demande ce qu'elle ne peut pas deviner : l'autorisation Tailscale, le jeton de ton abonnement Claude et l'adresse de ton dépôt privé `~/.claude`. Elle vérifie les permissions des agents avant d'activer le service puis publie l'application en HTTPS sur ton réseau Tailscale. Tu peux la relancer à tout moment.
+
+Avant de la lancer, prépare le dépôt privé `~/.claude` (étape 6 du [guide détaillé](deploy/INSTALL.md)).
+
+## Mise à jour
+
+```bash
+agent-hub-update                       # dépôt public
+agent-hub-update /tmp/agent-hub.tar.gz # archive copiée dans le conteneur
+```
+
+## Contenu
+
+| Chemin | Rôle |
+|---|---|
+| `ct/agent-hub.sh` | point d'entrée sur l'hôte Proxmox |
+| `misc/` | menus, création du LXC et fonctions communes |
+| `install/agent-hub-install.sh` | installation dans le conteneur |
+| `tools/bin/` | `agent-hub-setup` et `agent-hub-update` |
+| `deploy/` | unité systemd et guide pas à pas sans script |
