@@ -222,7 +222,8 @@ EOF
       aside="$CLAUDE_DIR.avant.$(date +%s)"
       mv "$CLAUDE_DIR" "$aside"
     fi
-    echo "    Comparez l'empreinte affichée avec celle de la documentation GitHub avant de répondre yes."
+    # Clé publiée par GitHub (api.github.com/meta) : aucune question à l'écran pendant le clonage.
+    as_agent 'grep -qs "^github.com ssh-ed25519" ~/.ssh/known_hosts || echo "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" >>~/.ssh/known_hosts'
     if ! as_agent "git clone '$url' ~/.claude"; then
       [[ -z "$aside" ]] || { rm -rf "$CLAUDE_DIR"; mv "$aside" "$CLAUDE_DIR"; }
       die "Clonage impossible : vérifiez la clé de déploiement puis relancez."
