@@ -51,6 +51,12 @@ agent-hub-update                       # dépôt public
 agent-hub-update /tmp/agent-hub.tar.gz # archive copiée dans le conteneur
 ```
 
+## Créer un agent
+
+Sur l'accueil, « Nouvel agent » : un nom, les skills à utiliser, ce que l'agent te demande et ce qu'il te rend. Il est disponible aussitôt. La liste des skills vient de `~/.claude/skills` du Hub, rafraîchie à l'ouverture de l'écran.
+
+Le Hub n'ayant pas de mot de passe, un agent créé ainsi a des droits fixes : lire, utiliser ses skills et écrire dans son propre dossier. Il ne lance pas de script et ne va pas sur internet. Les fiches sont rangées dans `/var/lib/agent-hub/perso` et survivent aux mises à jour.
+
 ## Contenu
 
 | Chemin | Rôle |

@@ -174,6 +174,7 @@ const NO_AGENT: AgentView = {
   entrees: [],
   livrable: 'texte',
   planification: null,
+  modifiable: false,
 };
 
 /** L'attitude du personnage, et la couleur de l'état, pour ce seul lancement. */
@@ -350,6 +351,11 @@ export function Detail({
         </a>
       )}
       <Stage agent={agent} run={run} />
+      {agent?.modifiable && (
+        <a className="button edit-agent" href={`#/modifier/${encodeURIComponent(agent.id)}`}>
+          Modifier l’agent
+        </a>
+      )}
       {run ? (
         <RunView key={run.id} run={run} agent={agent} events={events} />
       ) : (

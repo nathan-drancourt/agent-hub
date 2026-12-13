@@ -9,6 +9,8 @@ export type Config = {
   port: number;
   dbPath: string;
   agentsDir: string;
+  /** Agents créés depuis l'interface : hors du dossier du Hub, que les mises à jour remplacent. */
+  persoDir: string;
   workRoot: string;
   claudeHome: string;
   /** Pièces jointes, hors du dépôt ~/.claude. */
@@ -50,6 +52,7 @@ const schema = z.object({
   PORT: entier('PORT', 0, 65535, 8787),
   DB_PATH: texte('/var/lib/agent-hub/hub.db'),
   AGENTS_DIR: texte('./agents'),
+  AGENTS_PERSO_DIR: texte('/var/lib/agent-hub/perso'),
   WORK_ROOT: texte('/srv/work'),
   CLAUDE_HOME: texte(path.join(os.homedir(), '.claude')),
   CLAUDE_BIN: texte('claude'),
@@ -80,6 +83,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     port: e.PORT,
     dbPath: e.DB_PATH,
     agentsDir: e.AGENTS_DIR,
+    persoDir: e.AGENTS_PERSO_DIR,
     workRoot: e.WORK_ROOT,
     claudeHome: e.CLAUDE_HOME,
     filesDir: e.FILES_DIR,

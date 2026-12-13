@@ -5,6 +5,7 @@ import websocket from '@fastify/websocket';
 import Fastify, { type FastifyInstance, type FastifyReply } from 'fastify';
 import type { WebSocket } from 'ws';
 import { z } from 'zod';
+import { customInput, deleteCustom, isCustom, listSkills, saveCustom } from '../agents/perso.js';
 import type { AgentSheet } from '../agents/sheet.js';
 import type { Bus, HubEvent } from '../bus.js';
 import type { Runner } from '../runner/runner.js';
@@ -24,6 +25,8 @@ export type ServerDeps = {
   repo: RunRepo;
   bus: Bus;
   sheets: Map<string, AgentSheet>;
+  /** Agents créés depuis l'interface ; absent : pas de création. */
+  perso?: { dir: string; claudeHome: string; refresh(): Promise<void> };
   /** Dossier des pièces jointes. */
   filesDir: string;
   /** Interface construite, servie à la racine ; absente ou introuvable : API seule. */
@@ -35,7 +38,10 @@ export type ServerDeps = {
 };
 
 /** Ce que l'interface reçoit d'une fiche : ni permissions, ni dossiers, ni scripts. */
-export type AgentView = Pick<AgentSheet, 'id' | 'nom' | 'couleur' | 'skills' | 'entrees' | 'livrable' | 'planification'>;
+export type AgentView = Pick<AgentSheet, 'id' | 'nom' | 'couleur' | 'skills' | 'entrees' | 'livrable' | 'planification'> & {
+  /** Créé depuis l'interface, donc modifiable et supprimable. */
+  modifiable: boolean;
+};
 
 const toView = ({ id, nom, couleur, skills, entrees, livrable, planification }: AgentSheet): AgentView => ({
   id,
@@ -45,6 +51,7 @@ const toView = ({ id, nom, couleur, skills, entrees, livrable, planification }: 
   entrees,
   livrable,
   planification,
+  modifiable: isCustom(id),
 });
 
 /** Nom d'hôte d'un en-tête `Host`, en minuscules et sans port ; null si l'en-tête est mal formé. */
@@ -86,6 +93,9 @@ class ApiError extends Error {
 }
 
 const invalid = () => new ApiError(400, 'Requête invalide');
+
+/** Un lancement dans l'un de ces états a encore besoin de la fiche de son agent. */
+const EN_COURS: RunState[] = ['queued', 'running', 'waiting_user', 'quota_paused', 'delivered'];
 
 /** Message français d'une erreur 4xx de Fastify, qui garde son statut d'origine. */
 function clientErrorMessage(status: number): string {
@@ -204,6 +214,33 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     return text;
   };
 
+  const { perso } = deps;
+  const views = (): AgentView[] => [...sheets.values()].map(toView);
+  /** La création n'est possible que si le serveur a un dossier où ranger les fiches. */
+  const custom = () => {
+    if (!perso) throw new ApiError(404, 'Route introuvable');
+    return perso;
+  };
+  /** Fiche que l'interface a le droit de modifier ou de supprimer. */
+  const editable = (id: string): AgentSheet => {
+    if (!isCustom(id) && sheets.has(id)) throw new ApiError(403, 'Cet agent est livré avec le Hub : il ne se modifie pas');
+    const sheet = sheets.get(id);
+    if (!sheet) throw new ApiError(404, `Agent inconnu : ${id}`);
+    return sheet;
+  };
+  /** Écrit la fiche, la met en service tout de suite et prévient les écrans ouverts. */
+  const store = (id: string | null, body: unknown) => {
+    const { dir, claudeHome } = custom();
+    const saisie = parse(customInput, body);
+    const present = new Set(listSkills(claudeHome));
+    const absent = saisie.skills.find((s) => !present.has(s));
+    if (absent !== undefined) throw new ApiError(400, `Skill absent du Hub : ${absent}`);
+    const sheet = saveCustom(dir, id, saisie, new Set(sheets.keys()));
+    sheets.set(sheet.id, sheet);
+    broadcast({ type: 'agents', agents: views() });
+    return { id: sheet.id, agents: views() };
+  };
+
   void app.register(websocket);
   // Contre le DNS rebinding et les requêtes d'autres sites ; couvre aussi l'upgrade WebSocket.
   const { hosts } = deps;
@@ -227,7 +264,38 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
       socket.on('error', () => sockets.delete(socket));
     });
 
-    api.get('/api/agents', async (): Promise<AgentView[]> => [...sheets.values()].map(toView));
+    api.get('/api/agents', async (): Promise<AgentView[]> => views());
+
+    // Le Hub ne tire ~/.claude qu'avant un lancement : sans ceci, un skill tout juste envoyé n'apparaîtrait pas.
+    api.get('/api/skills', async () => {
+      const { claudeHome, refresh } = custom();
+      try {
+        await refresh();
+      } catch (err) {
+        log('Skills non rafraîchis', err);
+      }
+      return listSkills(claudeHome);
+    });
+
+    api.post('/api/agents', async (req, reply) => reply.code(201).send(store(null, req.body)));
+
+    api.put('/api/agents/:id', async (req) => {
+      const { id } = parse(idParams, req.params);
+      return store(editable(id).id, req.body);
+    });
+
+    api.delete('/api/agents/:id', async (req) => {
+      const { id } = parse(idParams, req.params);
+      editable(id);
+      const { dir } = custom();
+      if (repo.list({ states: EN_COURS }).some((run) => run.agentId === id)) {
+        throw new ApiError(409, 'Cet agent a un lancement en cours : termine-le ou annule-le d’abord');
+      }
+      deleteCustom(dir, id);
+      sheets.delete(id);
+      broadcast({ type: 'agents', agents: views() });
+      return { id, agents: views() };
+    });
 
     api.post('/api/runs', async (req, reply) => {
       const { agentId, input } = parse(createBody, req.body);

@@ -1,3 +1,4 @@
+import type { AgentView } from '../../src/hub/server.js';
 import type { Run } from '../../src/runs/repo.js';
 import type { Api } from './api.js';
 import { initialState, isClientError, reduce, resync, type Action, type Ev, type State } from './store.js';
@@ -10,7 +11,7 @@ export type Socket = {
   close(): void;
 };
 
-type Message = { type: 'run'; run: Run } | { type: 'event'; runId: string; event: Ev };
+type Message = { type: 'agents'; agents: AgentView[] } | { type: 'run'; run: Run } | { type: 'event'; runId: string; event: Ev };
 
 const MIN_DELAY_MS = 1_000;
 const MAX_DELAY_MS = 15_000;
@@ -82,7 +83,8 @@ export function createHub(api: Pick<Api, 'agents' | 'runs' | 'run'>, openSocket:
     } catch {
       return;
     }
-    if (message.type === 'run') dispatch({ type: 'run', run: message.run });
+    if (message.type === 'agents') dispatch({ type: 'agents', agents: message.agents });
+    else if (message.type === 'run') dispatch({ type: 'run', run: message.run });
     else if (message.type === 'event' && message.runId in state.events) {
       dispatch({ type: 'events', runId: message.runId, events: [message.event] });
     }
@@ -150,6 +152,10 @@ export function createHub(api: Pick<Api, 'agents' | 'runs' | 'run'>, openSocket:
     applyResponse(run: Run): void {
       const known = state.runs[run.id];
       if (!known || known.updatedAt < run.updatedAt) dispatch({ type: 'run', run });
+    },
+    /** Range la liste renvoyée après une création, une modification ou une suppression. */
+    applyAgents(agents: AgentView[]): void {
+      dispatch({ type: 'agents', agents });
     },
     /** Referme un journal en quittant son écran : plus de direct ni de rattrapage pour lui. */
     closeEvents(runId: string): void {

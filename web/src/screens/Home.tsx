@@ -21,6 +21,9 @@ export function Home({ state }: { state: State }) {
       {quota !== null && <p className="banner quota">{quota}</p>}
       <TodoStrip agents={state.agents} runs={runs} />
       <Office agents={state.agents} runs={runs} loaded={state.loaded} />
+      <a className="button new-agent" href="#/nouvel-agent">
+        Nouvel agent
+      </a>
       <a className="fab" href="#/lancer" aria-label="Lancer un agent">
         <span aria-hidden="true" />
       </a>

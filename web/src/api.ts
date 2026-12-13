@@ -1,3 +1,4 @@
+import type { CustomInput } from '../../src/agents/perso.js';
 import type { AgentView } from '../../src/hub/server.js';
 import type { Run } from '../../src/runs/repo.js';
 import type { Ev } from './store.js';
@@ -43,22 +44,35 @@ async function request<T>(url: string, init: RequestInit, expired = UNREACHABLE)
 
 const read = <T>(url: string) => request<T>(url, { signal: AbortSignal.timeout(READ_TIMEOUT_MS) });
 
-const post = <T>(url: string, json?: unknown, timeoutMs = ACTION_TIMEOUT_MS, expired = ACTION_EXPIRED) =>
+const post = <T>(url: string, json?: unknown, timeoutMs = ACTION_TIMEOUT_MS, expired = ACTION_EXPIRED, method = 'POST') =>
   request<T>(
     url,
     {
-      method: 'POST',
+      method,
       ...(json !== undefined && { headers: { 'content-type': 'application/json' }, body: JSON.stringify(json) }),
       signal: AbortSignal.timeout(timeoutMs),
     },
     expired,
   );
 
+type AgentsChange = { id: string; agents: AgentView[] };
+const agentUrl = (id: string) => `/api/agents/${encodeURIComponent(id)}`;
+
 const runUrl = (id: string) => `/api/runs/${encodeURIComponent(id)}`;
 
 export const api = {
   agents: () => read<AgentView[]>('/api/agents'),
   runs: () => read<Run[]>('/api/runs'),
+  skills: () => read<string[]>('/api/skills'),
+  saveAgent: (id: string | null, input: CustomInput) =>
+    post<AgentsChange>(
+      id === null ? '/api/agents' : agentUrl(id),
+      input,
+      ACTION_TIMEOUT_MS,
+      ACTION_EXPIRED,
+      id === null ? 'POST' : 'PUT',
+    ),
+  deleteAgent: (id: string) => post<AgentsChange>(agentUrl(id), undefined, ACTION_TIMEOUT_MS, ACTION_EXPIRED, 'DELETE'),
   run: (id: string, after = 0) => read<{ run: Run; events: Ev[] }>(`${runUrl(id)}?after=${after}`),
   // Le brouillon dit déjà qu'un lancement sans réponse est peut-être parti : le message reste celui du réseau coupé.
   create: (agentId: string, input: Record<string, string>) =>

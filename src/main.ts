@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import type { FastifyInstance } from 'fastify';
+import { loadCustom } from './agents/perso.js';
 import { loadSheets } from './agents/sheet.js';
 import { Bus } from './bus.js';
 import { loadConfig, type Config } from './config.js';
@@ -11,7 +12,7 @@ import { buildServer } from './hub/server.js';
 import { attachNotifier } from './notify/ntfy.js';
 import { Runner, type Spawner } from './runner/runner.js';
 import { RunRepo } from './runs/repo.js';
-import { makeSyncHooks, type GitExec } from './sync/claude-home.js';
+import { makeSyncHooks, syncPull, type GitExec } from './sync/claude-home.js';
 
 export type StartOverrides = {
   spawn?: Spawner;
@@ -53,7 +54,10 @@ function recover(repo: RunRepo, runner: Runner, now: () => number): void {
 
 export async function start(env: Record<string, string | undefined>, overrides: StartOverrides = {}): Promise<Hub> {
   const config = loadConfig(env);
-  const sheets = loadSheets(config.agentsDir);
+  const sheets = new Map([
+    ...loadSheets(config.agentsDir),
+    ...loadCustom(config.persoDir, (message, err) => console.error(message, err)),
+  ]);
   const db = openDb(config.dbPath);
   let stopped = false;
   const now = overrides.now ?? Date.now;
@@ -70,22 +74,24 @@ export async function start(env: Record<string, string | undefined>, overrides: 
   try {
     const bus = new Bus();
     const repo = new RunRepo(db, bus, now);
+    const secrets = [env.CLAUDE_CODE_OAUTH_TOKEN, env.NTFY_URL].filter((s) => s !== undefined);
     const runner = new Runner({
       repo,
       sheets,
       config,
       spawn: overrides.spawn ?? defaultSpawn,
-      hooks: makeSyncHooks(
-        config.claudeHome,
-        overrides.git,
-        [env.CLAUDE_CODE_OAUTH_TOKEN, env.NTFY_URL].filter((s) => s !== undefined),
-      ),
+      hooks: makeSyncHooks(config.claudeHome, overrides.git, secrets),
       now,
       setTimer,
     });
     attachNotifier(bus, sheets, config.ntfyUrl, undefined, config.publicUrl);
     const { filesDir, webDir } = config;
-    const app = buildServer({ runner, repo, bus, sheets, filesDir, webDir, hosts: allowedHosts(config) });
+    const perso = {
+      dir: config.persoDir,
+      claudeHome: config.claudeHome,
+      refresh: () => syncPull(config.claudeHome, overrides.git, secrets),
+    };
+    const app = buildServer({ runner, repo, bus, sheets, filesDir, webDir, perso, hosts: allowedHosts(config) });
     try {
       await app.listen({ host: config.host, port: config.port });
     } catch (err) {

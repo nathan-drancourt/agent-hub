@@ -238,7 +238,7 @@ button:focus-visible {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
   margin: 0;
-  padding: 0 0 80px;
+  padding: 0 0 10px;
   list-style: none;
 }
 
@@ -1301,4 +1301,49 @@ button:focus-visible {
   background: var(--border);
   color: var(--muted);
   opacity: 1;
+}
+
+/* Création et modification d'un agent. */
+.new-agent {
+  margin: 0 0 80px;
+}
+
+.field input[type='text'],
+.entry input,
+.entry select {
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 1rem;
+  text-transform: none;
+  letter-spacing: normal;
+  font-weight: 400;
+}
+
+.entry {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.entry input {
+  flex: 1;
+  min-width: 0;
+}
+
+.card .agent-chips {
+  width: 100%;
+}
+
+.button.delete-agent {
+  margin: 12px auto 0;
+}
+
+.edit-agent {
+  margin: 12px 0;
 }

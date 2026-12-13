@@ -31,6 +31,7 @@ const hub = await start(
     PORT,
     DB_PATH: path.join(tmp, 'hub.db'),
     AGENTS_DIR: agents,
+    AGENTS_PERSO_DIR: path.join(tmp, 'perso'),
     WEB_DIR: root('dist', 'web'),
     FILES_DIR: path.join(tmp, 'files'),
     WORK_ROOT: path.join(tmp, 'work'),
@@ -41,6 +42,11 @@ const hub = await start(
     git: async () => ({ code: 0, stdout: '', stderr: '' }),
   },
 );
+// Deux skills factices, pour l'écran de création des agents.
+for (const nom of ['cv-audit', 'lk-post']) {
+  fs.mkdirSync(path.join(tmp, 'claude-home', 'skills', nom), { recursive: true });
+  fs.writeFileSync(path.join(tmp, 'claude-home', 'skills', nom, 'SKILL.md'), `# ${nom}\n`);
+}
 console.log(`Démonstration sur http://127.0.0.1:${PORT}`);
 
 for (const signal of ['SIGINT', 'SIGTERM']) {

@@ -348,3 +348,16 @@ test('la réponse d’une action est rangée sans attendre le direct, seulement 
   hub.applyResponse(run('r2', { updatedAt: 1 }));
   expect(hub.getState().runs.r2).toBeDefined();
 });
+
+test('un agent créé ailleurs apparaît sans recharger', async () => {
+  const sockets: Socket[] = [];
+  const hub = createHub(api, () => {
+    const socket: Socket = { onopen: null, onmessage: null, onclose: null, close: () => {} };
+    sockets.push(socket);
+    return socket;
+  });
+  hub.start();
+  sockets[0]!.onmessage!({ data: JSON.stringify({ type: 'agents', agents: [agent('perso-veille')] }) });
+  expect(hub.getState().agents.map((a) => a.id)).toEqual(['perso-veille']);
+  hub.stop();
+});

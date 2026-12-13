@@ -18,6 +18,7 @@ export type State = {
 export type Action =
   | { type: 'loaded'; agents: AgentView[]; runs: Run[] }
   | { type: 'run'; run: Run }
+  | { type: 'agents'; agents: AgentView[] }
   | { type: 'events'; runId: string; events: Ev[] }
   | { type: 'close'; runId: string }
   | { type: 'connected'; connected: boolean };
@@ -40,6 +41,8 @@ export function reduce(state: State, action: Action): State {
       return { ...state, loaded: true, agents: action.agents, runs: mergeRuns(state.runs, action.runs) };
     case 'run':
       return { ...state, runs: mergeRuns(state.runs, [action.run]) };
+    case 'agents':
+      return { ...state, agents: action.agents };
     case 'events': {
       const known = state.events[action.runId];
       const ids = new Set(known?.map((e) => e.id));
