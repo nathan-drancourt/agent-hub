@@ -1,7 +1,7 @@
 [Unit]
 Description=Agent Hub
-# HOST est l'IP Tailscale : sans Tailscale démarré, l'écoute échoue (EADDRNOTAVAIL).
-After=network-online.target tailscaled.service
+# Le Hub n'écoute que sur la boucle locale (HOST=127.0.0.1) : l'accès distant passe par `tailscale serve`.
+After=network-online.target
 Wants=network-online.target
 
 [Service]

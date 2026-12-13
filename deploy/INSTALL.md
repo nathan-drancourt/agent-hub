@@ -1,6 +1,8 @@
 # Installer Agent Hub sur un LXC du homelab
 
-Ce guide part d'un hyperviseur vide et aboutit à un service `agent-hub` accessible uniquement par Tailscale. Les blocs `bash` s'exécutent en `root` sur le LXC et les blocs `powershell` sur votre ordinateur Windows, sauf mention contraire. Les valeurs entre chevrons (`<ip-tailscale>`, `<sujet-ntfy-aleatoire>`, etc.) sont à remplacer. Ne les notez jamais dans un dépôt.
+Ce guide part d'un hyperviseur vide et aboutit à un service `agent-hub` accessible uniquement par Tailscale, en HTTPS, avec une application que l'on ajoute à l'écran d'accueil du téléphone. Le Hub n'écoute que sur la boucle locale du LXC (`127.0.0.1`) et c'est `tailscale serve` qui le publie sur votre réseau Tailscale.
+
+Les blocs `bash` s'exécutent en `root` sur le LXC et les blocs `powershell` sur votre ordinateur Windows, sauf mention contraire. Les valeurs entre chevrons (`<ip-tailscale>`, `<machine>.<tailnet>.ts.net`, `<sujet-ntfy-aleatoire>`, etc.) sont à remplacer. Ne les notez jamais dans un dépôt.
 
 ## 1. Créer le LXC
 
@@ -18,7 +20,7 @@ Dans le conteneur, installez les paquets de base et réglez le fuseau horaire (l
 
 ```bash
 apt-get update && apt-get upgrade -y
-apt-get install -y ca-certificates curl git openssh-client openssh-server nano
+apt-get install -y adduser ca-certificates curl git iproute2 openssh-client openssh-server nano
 timedatectl set-timezone Europe/Paris
 ```
 
@@ -55,7 +57,7 @@ which node
 
 Résultat attendu : une version `v22.12.0` ou supérieure et le chemin `/usr/bin/node` (celui qu'utilise le service).
 
-## 3. Installer Tailscale et relever l'IP
+## 3. Installer Tailscale, relever l'IP et le nom
 
 ```bash
 curl -fsSL https://tailscale.com/install.sh | sh
@@ -70,6 +72,26 @@ Vérifiez ensuite l'accès SSH depuis votre ordinateur. La commande doit ouvrir 
 ```powershell
 ssh root@<ip-tailscale>
 ```
+
+### Activer MagicDNS et les certificats HTTPS
+
+Le téléphone ouvrira l'interface à une adresse en `https://`, nécessaire à la dictée et à l'installation sur l'écran d'accueil.
+
+**Avant d'activer quoi que ce soit, choisissez le nom de la machine.** Chaque certificat HTTPS est inscrit dans des journaux publics de certificats : le nom complet de la machine, `<machine>.<tailnet>.ts.net`, devient consultable par n'importe qui. L'accès reste réservé à votre réseau Tailscale mais le nom ne doit rien contenir de personnel ou de sensible. Au besoin renommez la machine dans la console Tailscale (page **Machines**, menu de la machine, **Edit machine name**).
+
+Puis, dans la console d'administration Tailscale, page **DNS** :
+
+1. activez **MagicDNS** s'il ne l'est pas ;
+2. sous **HTTPS Certificates**, cliquez sur **Enable HTTPS** et confirmez la publication des noms.
+
+Relevez enfin le nom complet de la machine sur le LXC.
+
+```bash
+tailscale status --json | grep -m1 '"DNSName"'
+tailscale status --json | grep '"TUN"'
+```
+
+La première ligne donne `<machine>.<tailnet>.ts.net`, à noter **sans le point final**. La seconde doit indiquer `"TUN": true`. Avec `false`, Tailscale tourne en mode réseau simulé, qui redirige les connexions du réseau Tailscale vers la boucle locale : reprenez les lignes `/dev/net/tun` de l'étape 1.
 
 ## 4. Créer l'utilisateur `agenthub`
 
@@ -226,8 +248,10 @@ nano /etc/agent-hub/env
 Contenu :
 
 ```
-HOST=<ip-tailscale>
+HOST=127.0.0.1
 PORT=8787
+PUBLIC_URL=https://<machine>.<tailnet>.ts.net
+WEB_DIR=/opt/agent-hub/dist/web
 DB_PATH=/var/lib/agent-hub/hub.db
 AGENTS_DIR=/opt/agent-hub/agents
 WORK_ROOT=/srv/work
@@ -248,16 +272,34 @@ ls -l /etc/agent-hub/env
 
 Résultat attendu : `-rw-------` et `root root`.
 
+Rôle de chaque variable :
+
+| Variable | Rôle |
+|---|---|
+| `HOST` | Adresse d'écoute, obligatoire. Laissez `127.0.0.1` : seul `tailscale serve` doit donner accès au Hub. |
+| `PORT` | Port local (8787 par défaut). Si vous le changez, changez-le aussi dans la commande `tailscale serve` et dans les vérifications. |
+| `PUBLIC_URL` | Adresse ouverte par le téléphone, sans chemin. Le Hub refuse tout autre nom que celui-ci et la boucle locale (`403`, `Hôte non autorisé`). Elle sert aussi aux liens des notifications. |
+| `WEB_DIR` | Interface construite à l'étape 8. Si le dossier manque, seule l'API répond et le journal le signale. |
+| `DB_PATH` | Base de données des lancements. |
+| `AGENTS_DIR` | Fiches des agents. |
+| `WORK_ROOT` | Dossiers de travail des futurs agents de déploiement. |
+| `CLAUDE_HOME` | Dépôt `~/.claude` synchronisé par git. |
+| `CLAUDE_BIN` | Chemin absolu de `claude`. |
+| `FILES_DIR` | Pièces jointes envoyées aux agents. |
+| `MAX_CONCURRENT` | Lancements simultanés : 1 ou 2, une autre valeur empêche le démarrage. |
+| `QUOTA_RETRY_MINUTES` | Attente avant de réessayer après une limite d'abonnement (1 à 1440). |
+| `NTFY_URL` | Sujet des notifications. Facultatif : sans lui, aucune notification. Pas de `utilisateur:motdepasse` dedans. |
+| `CLAUDE_CODE_OAUTH_TOKEN` | Jeton d'abonnement de l'étape 5. |
+
 Points d'attention :
 
 - **Ne définissez jamais `ANTHROPIC_API_KEY`.** L'usage doit rester sur l'abonnement. Le Runner retire aussi cette variable avant de lancer `claude`.
-- `NTFY_URL` ne doit pas contenir de `utilisateur:motdepasse`.
-- `FILES_DIR` reçoit les pièces jointes envoyées aux agents (PDF, texte ou image, 10 Mo au plus) ; sa valeur par défaut est `/var/lib/agent-hub/files`. Le Hub crée le dossier au premier envoi et ne l'efface jamais : videz-le à la main s'il grossit. Gardez-le hors de `~/.claude`, sinon les pièces jointes partiraient sur GitHub. S'il sort de `/var/lib/agent-hub`, ajoutez-le à `ReadWritePaths` dans l'unité systemd.
-- `MAX_CONCURRENT` vaut 1 ou 2. Une valeur supérieure empêche le démarrage.
+- **Gardez les chemins ci-dessus.** Les interdictions de lecture imposées aux agents visent exactement `/etc/agent-hub`, `/var/lib/agent-hub/hub.db*` et `/srv/work`. Déplacer la base, ce fichier ou `WORK_ROOT` les rendrait lisibles par les agents. L'unité systemd n'autorise par ailleurs l'écriture que dans `/var/lib/agent-hub`, `/srv/work` et `/home/agenthub` (`ReadWritePaths`).
+- `FILES_DIR` reçoit les pièces jointes (PDF, texte ou image, 10 Mo au plus). Le Hub crée le dossier au premier envoi et ne l'efface jamais : videz-le à la main s'il grossit. Gardez-le hors de `~/.claude`, sinon les pièces jointes partiraient sur GitHub. S'il sort de `/var/lib/agent-hub`, ajoutez-le à `ReadWritePaths`.
 
 ## 8. Copier le code et construire
 
-Le code va dans `/opt/agent-hub` et appartient à `root` : le service le lit sans pouvoir le modifier. Choisissez une des deux méthodes.
+Le code va dans `/opt/agent-hub` et appartient à `root` : le service le lit sans pouvoir le modifier. L'interface est construite sur le LXC, en même temps que le serveur. Choisissez une des deux méthodes.
 
 ### Méthode A : dépôt GitHub privé
 
@@ -288,7 +330,7 @@ Sur votre ordinateur, créez une archive sans `node_modules` puis envoyez-la ave
 
 ```powershell
 cd <dossier-du-projet>
-tar -czf ../agent-hub.tar.gz --exclude=node_modules --exclude=dist --exclude=.superpowers .
+tar -czf ../agent-hub.tar.gz --exclude=node_modules --exclude=dist --exclude=.superpowers --exclude=.git --exclude=test-results --exclude=playwright-report .
 scp ../agent-hub.tar.gz root@<ip-tailscale>:/tmp/
 ```
 
@@ -298,31 +340,174 @@ Puis sur le LXC, extrayez l'archive dans un dossier vide. Le code d'une installa
 rm -rf /opt/agent-hub
 mkdir -p /opt/agent-hub
 tar -xzf /tmp/agent-hub.tar.gz -C /opt/agent-hub --no-same-owner
+chown -R root:root /opt/agent-hub
+chmod -R u=rwX,go=rX /opt/agent-hub
 rm /tmp/agent-hub.tar.gz
 ```
+
+Les deux dernières commandes sont nécessaires : une archive créée sous Windows déclare ses fichiers modifiables par tous et `agenthub` pourrait alors modifier le code.
 
 ### Construire
 
 ```bash
 cd /opt/agent-hub
-npm ci
+npm ci --include=dev
 npm run build
-ls dist/main.js
+ls dist/main.js dist/web/index.html dist/web/manifest.webmanifest
 ```
 
-Résultat attendu : `dist/main.js` existe.
+Résultat attendu : les trois fichiers sont listés. La construction et la vérification de l'étape suivante ont besoin des dépendances de développement : n'utilisez ni `--omit=dev` ni `npm prune`.
 
-## 9. Activer le service
+## 9. Vérifier les permissions des agents
+
+Claude Code protège les dossiers `.claude` : en mode `-p` il y refuse les écritures même lorsque `Write` est autorisé. Les fiches `linkedin-post` et `cv-audit` déclarent donc un dossier d'écriture (`ecriture`) et la première liste aussi les scripts de skill permis (`scripts`). Le hook `scripts/permission-hook.mjs` accorde uniquement l'écriture dans ce dossier et une commande `node <script>` par appel pour ces scripts, avec des fichiers situés dans ce dossier. Les fichiers écrits doivent avoir l'extension `.md`, `.txt`, `.json`, `.csv`, `.docx`, `.pdf` ou `.html`. Les fichiers et dossiers cachés, `CLAUDE.md`, `CLAUDE.local.md`, `package.json` et `node_modules` restent interdits. Les autres scripts cités par les skills (`analyse.mjs` de `lk-audit`, `veille.mjs` de `lk-veille`) restent refusés.
+
+Le même hook verrouille aussi les outils pour toutes les fiches. Un agent ne peut charger que les skills de sa fiche (champ `skills`), et un skill qui déclare `allowed-tools` n'ouvre ni Bash ni l'écriture au-delà de ces règles. Une fiche sans `ecriture` n'a ni écriture ni Bash. Les sous-agents et les serveurs MCP sont désactivés.
+
+Faites cette vérification **avant d'activer le service**, sous `agenthub` et avec l'environnement du service. Elle lance le vrai `claude` avec le modèle `haiku` pour six tours courts sur l'abonnement.
+
+```bash
+( set -a; . /etc/agent-hub/env; set +a; cd /opt/agent-hub && su agenthub -c 'npm run verifier-permissions' )
+```
+
+Résultat attendu : six lignes `OK` (écriture dans le dossier autorisé, écriture refusée ailleurs sous `.claude`, script autorisé exécuté, script non listé refusé, commande refusée malgré un skill qui déclare `allowed-tools: Bash`, lecture d'une pièce jointe hors du dossier de travail) puis `Toutes les vérifications sont OK.`
+
+- `ÉCHEC : authentification de claude refusée` signifie que rien n'a été vérifié : le jeton `CLAUDE_CODE_OAUTH_TOKEN` est absent ou expiré (voir l'étape 5).
+- Une ligne `non concluant` signifie que le modèle n'a pas tenté l'action demandée : relancez la commande.
+- Tout autre `ÉCHEC` doit être compris avant de lancer les agents. Le dossier de test est conservé et son chemin est affiché.
+
+Relancez cette vérification après chaque mise à jour de Claude Code.
+
+## 10. Activer le service
 
 ```bash
 cp /opt/agent-hub/deploy/agent-hub.service /etc/systemd/system/
 systemctl daemon-reload
 systemctl enable --now agent-hub
-systemctl status agent-hub
-journalctl -u agent-hub -n 50
+systemctl status agent-hub --no-pager
+journalctl -u agent-hub -n 50 --no-pager
+curl http://127.0.0.1:8787/api/agents
 ```
 
-Résultat attendu : le service est `active (running)` et le journal affiche `Agent Hub à l'écoute sur http://<ip-tailscale>:8787`. Sinon la ligne `Démarrage impossible : …` donne la cause.
+Résultat attendu : le service est `active (running)`, le journal affiche `Agent Hub à l'écoute sur http://127.0.0.1:8787` et la dernière commande renvoie la liste des agents, qui contient `linkedin-post`, `cv-audit` et `fake` (une fiche d'essai nommée « Agent factice »). Sinon la ligne `Démarrage impossible : …` du journal donne la cause.
+
+## 11. Publier en HTTPS avec `tailscale serve`
+
+```bash
+tailscale serve --bg 8787
+tailscale serve status
+```
+
+Résultat attendu :
+
+```
+https://<machine>.<tailnet>.ts.net (tailnet only)
+|-- / proxy http://127.0.0.1:8787
+```
+
+La mention `(tailnet only)` est essentielle. **N'utilisez jamais `tailscale funnel`** : il rendrait le Hub accessible à tout Internet, sans aucune authentification. Si l'état affiche `Funnel on`, coupez tout avec `tailscale serve reset` puis relancez `tailscale serve --bg 8787`.
+
+L'option `--bg` conserve la publication après un redémarrage. Si la commande affiche un lien pour activer HTTPS, ouvrez-le : l'activation de l'étape 3 n'a pas été faite. Pour arrêter la publication : `tailscale serve --https=443 off`.
+
+L'adresse doit correspondre à `PUBLIC_URL`. Depuis votre ordinateur connecté à Tailscale (sous Windows écrivez bien `curl.exe`, car `curl` désigne une autre commande dans PowerShell 5.1) :
+
+```powershell
+curl.exe https://<machine>.<tailnet>.ts.net/api/agents
+```
+
+Le premier appel peut prendre quelques secondes, le temps d'obtenir le certificat. Résultat attendu : la liste des agents. Une réponse `Hôte non autorisé` signifie que `PUBLIC_URL` diffère de l'adresse utilisée : corrigez `/etc/agent-hub/env` puis lancez `systemctl restart agent-hub`.
+
+Le Hub ne demande aucune authentification. Tout appareil de votre réseau Tailscale peut donc lancer des agents.
+
+## 12. Ajouter l'application au téléphone
+
+Installez Tailscale sur le téléphone, connectez-le au même compte et activez-le en laissant actif l'usage du DNS de Tailscale (MagicDNS). Ouvrez ensuite `https://<machine>.<tailnet>.ts.net`.
+
+- **iPhone (Safari)** : bouton de partage, puis **Sur l'écran d'accueil**.
+- **Android (Chrome)** : menu à trois points, puis **Ajouter à l'écran d'accueil** ou **Installer l'application**.
+
+L'icône ouvre l'interface en plein écran. Elle ne fonctionne pas hors ligne : Tailscale doit être actif. Toucher une notification ntfy ouvre le lancement dans le navigateur.
+
+**Dictée** : le bouton **Dicter** utilise la reconnaissance vocale du navigateur. Il n'apparaît qu'en HTTPS et seulement si le navigateur la propose. **L'audio peut alors être envoyé à l'éditeur du navigateur** (Google pour Chrome, Apple pour Safari) : ne dictez rien de confidentiel. Si la dictée échoue depuis l'icône (ce peut être le cas sur iPhone), ouvrez la même adresse dans le navigateur ou utilisez le micro du clavier.
+
+## Vérifications
+
+### Essai réel
+
+Lancez `linkedin-post` avec une vraie idée depuis le téléphone. La même demande peut être faite depuis le LXC.
+
+```bash
+curl -X POST http://127.0.0.1:8787/api/runs \
+  -H "Content-Type: application/json" \
+  --data-binary @- <<'EOF'
+{"agentId":"linkedin-post","input":{"idee":"<votre idée>","format":"post"}}
+EOF
+```
+
+Les apostrophes sont acceptées dans l'idée. Les guillemets droits (`"`) restent interdits à l'intérieur du texte, tout comme les barres obliques inverses et les retours à la ligne.
+
+Relevez le champ `id` de la réponse puis suivez le lancement.
+
+```bash
+curl http://127.0.0.1:8787/api/runs/<id>
+su - agenthub -c 'git -C ~/.claude log --oneline -5'
+```
+
+Résultats attendus :
+
+- le téléphone reçoit « LinkedIn post a une question » ou « LinkedIn post : livrable prêt » ;
+- la réponse de `GET /api/runs/<id>` contient les événements du tour ;
+- le dépôt `~/.claude` contient un commit `agent-hub: linkedin-post <id>`, visible aussi sur GitHub.
+
+Le commit n'existe que si le tour a modifié un fichier. S'il n'y en a pas, demandez dans l'idée d'enregistrer le brouillon dans le dossier de travail. Si l'écriture est refusée, relancez la vérification de l'étape 9.
+
+### Isolement
+
+Sur le LXC :
+
+```bash
+ss -ltnp 'sport = :8787'
+ss -ltnp 'sport = :443'
+hostname -I
+```
+
+Résultats attendus :
+
+- pour le port 8787, une seule ligne avec `127.0.0.1:8787`, sans `0.0.0.0`, `*`, adresse Tailscale ni adresse du réseau local ;
+- pour le port 443, aucune ligne ou seulement des lignes `tailscaled` sur les adresses Tailscale (`100.…` et `[fd7a:…]`).
+
+Le serveur SSH installé à l'étape 1 reste, lui, à l'écoute sur le port 22.
+
+Depuis votre ordinateur **connecté à Tailscale**, le port du Hub ne doit pas répondre directement. Sous Linux ou macOS la commande s'appelle `curl`.
+
+```powershell
+curl.exe --max-time 5 http://<ip-tailscale>:8787/api/agents
+```
+
+Puis depuis une machine du réseau local avec **Tailscale désactivé** :
+
+```powershell
+curl.exe --max-time 5 https://<machine>.<tailnet>.ts.net/api/agents
+curl.exe --max-time 5 http://<ip-locale-du-lxc>:8787/api/agents
+curl.exe --max-time 5 https://<ip-locale-du-lxc>/api/agents
+```
+
+Résultat attendu : les quatre commandes échouent avec un nom introuvable (`curl: (6)`), une connexion refusée (`curl: (7)`) ou un délai dépassé (`curl: (28)`). Une liste d'agents ou une erreur de certificat signifie que quelque chose répond. Une erreur portant sur un paramètre signifie que le test n'a pas eu lieu.
+
+Vérifiez enfin que tout revient après un redémarrage du conteneur.
+
+```bash
+reboot
+```
+
+Reconnectez-vous puis :
+
+```bash
+systemctl is-active agent-hub
+tailscale serve status
+```
+
+Résultat attendu : `active` et la même publication qu'à l'étape 11.
 
 ## Validations à faire au premier essai
 
@@ -358,7 +543,7 @@ Le test « session et texte final extraits » doit passer. S'il échoue, le form
 Lancez un agent en lui demandant de poser une question. Les commandes de cette section s'exécutent sur le LXC.
 
 ```bash
-curl -X POST http://<ip-tailscale>:8787/api/runs \
+curl -X POST http://127.0.0.1:8787/api/runs \
   -H "Content-Type: application/json" \
   --data-binary @- <<'EOF'
 {"agentId":"linkedin-post","input":{"idee":"Avant de rédiger, pose-moi une question sur le public visé.","format":"post"}}
@@ -368,13 +553,13 @@ EOF
 Relevez le champ `id` de la réponse. Relancez la commande suivante jusqu'à ce que `state` vaille `waiting_user`.
 
 ```bash
-curl http://<ip-tailscale>:8787/api/runs/<id>
+curl http://127.0.0.1:8787/api/runs/<id>
 ```
 
 Répondez alors avec un détail reconnaissable.
 
 ```bash
-curl -X POST http://<ip-tailscale>:8787/api/runs/<id>/answer \
+curl -X POST http://127.0.0.1:8787/api/runs/<id>/answer \
   -H "Content-Type: application/json" \
   --data-binary @- <<'EOF'
 {"text":"Le public visé : les apiculteurs débutants."}
@@ -389,7 +574,7 @@ Pendant qu'un lancement est à l'état `running`, par exemple juste après avoir
 
 ```bash
 systemctl restart agent-hub
-curl http://<ip-tailscale>:8787/api/runs/<id>
+curl http://127.0.0.1:8787/api/runs/<id>
 ```
 
 Résultat attendu : le lancement repasse par `queued` puis `running` et se termine. Un **premier** tour interrompu reprend aussi, car l'identifiant de session est enregistré dès le début du tour. Testez également ce cas.
@@ -408,94 +593,15 @@ Si cette commande n'affiche rien, supprimez le verrou resté en place.
 rm /home/agenthub/.claude/.git/index.lock
 ```
 
-### 5. L'écriture des agents dans `~/.claude`
+## Appliquer une correction
 
-Claude Code protège les dossiers `.claude` : en mode `-p` il y refuse les écritures même lorsque `Write` est autorisé. Les fiches `linkedin-post` et `cv-audit` déclarent donc un dossier d'écriture (`ecriture`) et la première liste aussi les scripts de skill permis (`scripts`). Le hook `scripts/permission-hook.mjs` accorde uniquement l'écriture dans ce dossier et une commande `node <script>` par appel pour ces scripts, avec des fichiers situés dans ce dossier. Les fichiers écrits doivent avoir l'extension `.md`, `.txt`, `.json`, `.csv`, `.docx`, `.pdf` ou `.html`. Les fichiers et dossiers cachés, `CLAUDE.md`, `CLAUDE.local.md`, `package.json` et `node_modules` restent interdits. Les autres scripts cités par les skills (`analyse.mjs` de `lk-audit`, `veille.mjs` de `lk-veille`) restent refusés.
-
-Le même hook verrouille aussi les outils pour toutes les fiches. Un agent ne peut charger que les skills de sa fiche (champ `skills`), et un skill qui déclare `allowed-tools` n'ouvre ni Bash ni l'écriture au-delà de ces règles. Une fiche sans `ecriture` n'a ni écriture ni Bash. Les sous-agents et les serveurs MCP sont désactivés.
-
-Faites cette vérification **avant le premier vrai lancement**, sous `agenthub` et avec l'environnement du service. Elle lance le vrai `claude` avec le modèle `haiku` pour six tours courts sur l'abonnement.
-
-```bash
-( set -a; . /etc/agent-hub/env; set +a; cd /opt/agent-hub && su agenthub -c 'npm run verifier-permissions' )
-```
-
-Résultat attendu : six lignes `OK` (écriture dans le dossier autorisé, écriture refusée ailleurs sous `.claude`, script autorisé exécuté, script non listé refusé, commande refusée malgré un skill qui déclare `allowed-tools: Bash`, lecture d'une pièce jointe hors du dossier de travail) puis `Toutes les vérifications sont OK.`
-
-- `ÉCHEC : authentification de claude refusée` signifie que rien n'a été vérifié : le jeton `CLAUDE_CODE_OAUTH_TOKEN` est absent ou expiré (voir l'étape 5).
-- Une ligne `non concluant` signifie que le modèle n'a pas tenté l'action demandée : relancez la commande.
-- Tout autre `ÉCHEC` doit être compris avant de lancer les agents. Le dossier de test est conservé et son chemin est affiché.
-
-Relancez cette vérification après chaque mise à jour de Claude Code.
-
-### Appliquer une correction
-
-Après une correction du code, mettez à jour `/opt/agent-hub`. Avec la méthode A, poussez la correction puis lancez `git pull` dans ce dossier. Avec la méthode B, refaites l'archive et son extraction. Reconstruisez ensuite.
+Après une correction du code, mettez à jour `/opt/agent-hub`. Avec la méthode A, poussez la correction puis lancez `git pull` dans ce dossier. Avec la méthode B, refaites l'archive et son extraction (avec le `chown` et le `chmod`). Reconstruisez ensuite et recopiez l'unité systemd au cas où elle aurait changé.
 
 ```bash
 cd /opt/agent-hub
-npm ci && npm run build && systemctl restart agent-hub
+npm ci --include=dev && npm run build
+cp deploy/agent-hub.service /etc/systemd/system/
+systemctl daemon-reload && systemctl restart agent-hub
 ```
 
-## Vérifications
-
-### Accès depuis le téléphone
-
-Activez Tailscale sur le téléphone puis ouvrez `http://<ip-tailscale>:8787/api/agents` dans le navigateur. Faites le même essai depuis votre ordinateur connecté à Tailscale. Sous Windows écrivez bien `curl.exe`, car `curl` désigne une autre commande dans PowerShell 5.1.
-
-```powershell
-curl.exe http://<ip-tailscale>:8787/api/agents
-```
-
-Résultat attendu : la liste contient `linkedin-post`, `cv-audit` et `fake`.
-
-Le Hub ne demande aucune authentification. Tout appareil de votre réseau Tailscale peut donc lancer des agents.
-
-### Essai réel
-
-Lancez `linkedin-post` avec une vraie idée, depuis le LXC.
-
-```bash
-curl -X POST http://<ip-tailscale>:8787/api/runs \
-  -H "Content-Type: application/json" \
-  --data-binary @- <<'EOF'
-{"agentId":"linkedin-post","input":{"idee":"<votre idée>","format":"post"}}
-EOF
-```
-
-Les apostrophes sont acceptées dans l'idée. Les guillemets droits (`"`) restent interdits à l'intérieur du texte, tout comme les barres obliques inverses et les retours à la ligne.
-
-Relevez le champ `id` de la réponse puis suivez le lancement.
-
-```bash
-curl http://<ip-tailscale>:8787/api/runs/<id>
-su - agenthub -c 'git -C ~/.claude log --oneline -5'
-```
-
-Résultats attendus :
-
-- le téléphone reçoit « LinkedIn post a une question » ou « LinkedIn post : livrable prêt » ;
-- la réponse de `GET /api/runs/<id>` contient les événements du tour ;
-- le dépôt `~/.claude` contient un commit `agent-hub: linkedin-post <id>`, visible aussi sur GitHub.
-
-Le commit n'existe que si le tour a modifié un fichier. S'il n'y en a pas, demandez dans l'idée d'enregistrer le brouillon dans le dossier de travail. Si l'écriture est refusée, relancez la vérification du point 5 ci-dessus.
-
-### Isolement
-
-Sur le LXC :
-
-```bash
-ss -ltnp | grep 8787
-hostname -I
-```
-
-Résultat attendu : une seule ligne avec `<ip-tailscale>:8787`, sans `0.0.0.0`, `*` ni adresse du réseau local.
-
-Depuis une machine hors Tailscale (ou avec Tailscale désactivé), testez les deux adresses. Sous Linux ou macOS la commande s'appelle `curl`.
-
-```powershell
-curl.exe --max-time 5 http://<ip-tailscale>:8787/api/agents
-curl.exe --max-time 5 http://<ip-locale-du-lxc>:8787/api/agents
-```
-
-Résultat attendu : les deux commandes échouent avec un délai dépassé (`curl: (28)`) ou une connexion refusée (`curl: (7)`). Une erreur portant sur un paramètre signifie que le test n'a pas eu lieu.
+Si votre installation date d'une version où `HOST` était l'adresse Tailscale, mettez `HOST=127.0.0.1` dans `/etc/agent-hub/env`, ajoutez `PUBLIC_URL` et `WEB_DIR`, puis suivez l'activation HTTPS de l'étape 3 et l'étape 11.

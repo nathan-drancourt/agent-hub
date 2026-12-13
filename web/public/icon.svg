@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- Fond plein : iOS et Android découpent eux-mêmes. Le dessin tient dans la zone sûre des icônes masquables. -->
+  <rect width="512" height="512" fill="#0d1117"/>
+  <g stroke="#30363d" stroke-width="22" stroke-linecap="round">
+    <path d="M256 268V128M256 268L135 338M256 268L377 338"/>
+  </g>
+  <circle cx="256" cy="268" r="72" fill="#1f6feb"/>
+  <circle cx="256" cy="128" r="46" fill="#3fb950"/>
+  <circle cx="135" cy="338" r="46" fill="#e3b341"/>
+  <circle cx="377" cy="338" r="46" fill="#a371f7"/>
+</svg>
