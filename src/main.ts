@@ -8,6 +8,7 @@ import { loadSheets } from './agents/sheet.js';
 import { Bus } from './bus.js';
 import { loadConfig, type Config } from './config.js';
 import { openDb } from './db.js';
+import { PREFIXE as DISCUSSION } from './discussions/store.js';
 import { buildServer } from './hub/server.js';
 import { attachNotifier } from './notify/ntfy.js';
 import { Runner, type Spawner } from './runner/runner.js';
@@ -57,6 +58,7 @@ export async function start(env: Record<string, string | undefined>, overrides: 
   const sheets = new Map([
     ...loadSheets(config.agentsDir),
     ...loadCustom(config.persoDir, (message, err) => console.error(message, err)),
+    ...loadCustom(config.discussionsDir, (message, err) => console.error(message, err), DISCUSSION),
   ]);
   const db = openDb(config.dbPath);
   let stopped = false;
@@ -91,7 +93,9 @@ export async function start(env: Record<string, string | undefined>, overrides: 
       claudeHome: config.claudeHome,
       refresh: () => syncPull(config.claudeHome, overrides.git, secrets),
     };
-    const app = buildServer({ runner, repo, bus, sheets, filesDir, webDir, perso, hosts: allowedHosts(config) });
+    const discussions = { dir: config.discussionsDir, claudeHome: config.claudeHome };
+    const hosts = allowedHosts(config);
+    const app = buildServer({ runner, repo, bus, sheets, filesDir, webDir, perso, discussions, hosts });
     try {
       await app.listen({ host: config.host, port: config.port });
     } catch (err) {

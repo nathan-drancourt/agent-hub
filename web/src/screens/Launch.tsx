@@ -257,8 +257,9 @@ function LaunchForm({ agent }: { agent: AgentView }) {
 
 /** Lancement : choisir l'agent, dire ce qu'on veut, joindre, lancer. */
 export function Launch({ state, agent: wanted }: { state: State; agent: string | null }) {
-  const find = (id: string | null) => state.agents.find((a) => a.id === id);
-  const agent = find(wanted) ?? find(lastAgent()) ?? state.agents[0];
+  const agents = state.agents.filter((a) => !a.conversation);
+  const find = (id: string | null) => agents.find((a) => a.id === id);
+  const agent = find(wanted) ?? find(lastAgent()) ?? agents[0];
   const agentId = agent?.id;
 
   // Entre accolades : `scrollTo` rend une promesse dans Chromium, que React prendrait pour un nettoyage.
@@ -281,7 +282,7 @@ export function Launch({ state, agent: wanted }: { state: State; agent: string |
         <>
           <fieldset className="agent-chips">
             <legend>Agent</legend>
-            {state.agents.map((a) => (
+            {agents.map((a) => (
               <label key={a.id} className="agent-chip" style={{ '--agent': a.couleur } as CSSProperties}>
                 <input
                   type="radio"

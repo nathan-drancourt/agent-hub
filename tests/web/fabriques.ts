@@ -11,6 +11,7 @@ export const agent = (id: string, extra: Partial<AgentView> = {}): AgentView => 
   livrable: 'texte',
   planification: null,
   modifiable: false,
+  conversation: false,
   ...extra,
 });
 

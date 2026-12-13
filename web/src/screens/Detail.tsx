@@ -7,6 +7,7 @@ import { Deliverable } from '../components/Deliverable.js';
 import { Feed } from '../components/Feed.js';
 import { ReplyBox } from '../components/ReplyBox.js';
 import { useRequest } from '../components/useRequest.js';
+import { Chat } from './Chat.js';
 import { useSettling } from '../components/useSettling.js';
 import { agentRuns, excerpt, quotaBanner, requestSummary, roomState, stateLabel } from '../derive.js';
 import type { Route } from '../route.js';
@@ -175,6 +176,7 @@ const NO_AGENT: AgentView = {
   livrable: 'texte',
   planification: null,
   modifiable: false,
+  conversation: false,
 };
 
 /** L'attitude du personnage, et la couleur de l'état, pour ce seul lancement. */
@@ -336,6 +338,14 @@ export function Detail({
   }
 
   const name = agent?.nom ?? agentId!;
+  if (agent?.conversation) {
+    return (
+      <div className="detail">
+        <Header name={name} />
+        {run ? <Chat key={run.id} run={run} events={events} /> : <p className="empty">Chargement…</p>}
+      </div>
+    );
+  }
   return (
     <div className="detail">
       <Header name={name}>

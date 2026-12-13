@@ -71,6 +71,7 @@ beforeEach(() => {
     dbPath: ':memory:',
     agentsDir: 'agents',
     persoDir: '.',
+    discussionsDir: '.',
     workRoot: fs.mkdtempSync(path.join(os.tmpdir(), 'agent-hub-work-')),
     claudeHome: os.tmpdir(),
     filesDir: path.join(os.tmpdir(), 'agent-hub-inutilise'),

@@ -1,3 +1,4 @@
+import { Discussions } from '../components/Discussions.js';
 import { Office } from '../components/Office.js';
 import { TodoStrip } from '../components/TodoStrip.js';
 import { quotaBanner } from '../derive.js';
@@ -8,6 +9,10 @@ export function Home({ state }: { state: State }) {
   const runs = Object.values(state.runs);
   const active = runs.filter((r) => r.state === 'running').length;
   const quota = quotaBanner(runs);
+  const agents = state.agents.filter((a) => !a.conversation);
+  // Une réponse arrivée dans une discussion n'est pas un livrable à valider : elle se lit dans sa liste.
+  const conversations = new Set(state.agents.filter((a) => a.conversation).map((a) => a.id));
+  const todoRuns = runs.filter((r) => r.state !== 'delivered' || !conversations.has(r.agentId));
   return (
     <>
       <header className="bar">
@@ -19,8 +24,9 @@ export function Home({ state }: { state: State }) {
         )}
       </header>
       {quota !== null && <p className="banner quota">{quota}</p>}
-      <TodoStrip agents={state.agents} runs={runs} />
-      <Office agents={state.agents} runs={runs} loaded={state.loaded} />
+      <TodoStrip agents={state.agents} runs={todoRuns} />
+      <Office agents={agents} runs={runs} loaded={state.loaded} />
+      <Discussions agents={state.agents} runs={runs} />
       <a className="button new-agent" href="#/nouvel-agent">
         Nouvel agent
       </a>

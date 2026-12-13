@@ -20,7 +20,8 @@ export type RunEvent =
   | 'fail'
   | 'quota'
   | 'requeue'
-  | 'cancel';
+  | 'cancel'
+  | 'reopen';
 
 export const TERMINAL: ReadonlySet<RunState> = new Set<RunState>(['validated', 'rejected', 'cancelled']);
 
@@ -40,7 +41,8 @@ const TABLE: Record<RunState, Partial<Record<RunEvent, RunState>>> = {
   rejected: {},
   error: { requeue: 'queued', cancel: 'cancelled' },
   quota_paused: { requeue: 'queued', cancel: 'cancelled' },
-  cancelled: {},
+  // Seulement pour une discussion : arrêter une réponse ne la ferme pas.
+  cancelled: { reopen: 'delivered' },
 };
 
 export class IllegalTransition extends Error {

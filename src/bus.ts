@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 
 export type HubEvent = {
-  kind: 'init' | 'text' | 'tool' | 'tool_result' | 'result' | 'stderr' | 'system';
+  kind: 'init' | 'text' | 'tool' | 'tool_result' | 'result' | 'stderr' | 'system' | 'user';
   payload: Record<string, unknown>;
 };
 

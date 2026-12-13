@@ -8,9 +8,12 @@ import { z } from 'zod';
 import { customInput, deleteCustom, isCustom, listSkills, saveCustom } from '../agents/perso.js';
 import type { AgentSheet } from '../agents/sheet.js';
 import type { Bus, HubEvent } from '../bus.js';
+import { isDiscussion } from '../discussions/store.js';
 import type { Runner } from '../runner/runner.js';
 import type { Run, RunRepo } from '../runs/repo.js';
 import { IllegalTransition, type RunState } from '../runs/state.js';
+import { registerDiscussions, type DiscussionsDeps } from './discussions.js';
+import { ApiError, invalid, parse } from './errors.js';
 import {
   listDeliverables,
   readDeliverable,
@@ -27,6 +30,8 @@ export type ServerDeps = {
   sheets: Map<string, AgentSheet>;
   /** Agents créés depuis l'interface ; absent : pas de création. */
   perso?: { dir: string; claudeHome: string; refresh(): Promise<void> };
+  /** Discussions envoyées depuis le PC ; absent : pas d'envoi. */
+  discussions?: DiscussionsDeps;
   /** Dossier des pièces jointes. */
   filesDir: string;
   /** Interface construite, servie à la racine ; absente ou introuvable : API seule. */
@@ -41,6 +46,8 @@ export type ServerDeps = {
 export type AgentView = Pick<AgentSheet, 'id' | 'nom' | 'couleur' | 'skills' | 'entrees' | 'livrable' | 'planification'> & {
   /** Créé depuis l'interface, donc modifiable et supprimable. */
   modifiable: boolean;
+  /** Discussion envoyée depuis le PC : elle s'affiche comme une messagerie. */
+  conversation: boolean;
 };
 
 const toView = ({ id, nom, couleur, skills, entrees, livrable, planification }: AgentSheet): AgentView => ({
@@ -52,6 +59,7 @@ const toView = ({ id, nom, couleur, skills, entrees, livrable, planification }: 
   livrable,
   planification,
   modifiable: isCustom(id),
+  conversation: isDiscussion(id),
 });
 
 /** Nom d'hôte d'un en-tête `Host`, en minuscules et sans port ; null si l'en-tête est mal formé. */
@@ -82,18 +90,6 @@ const createBody = z.object({ agentId: z.string().min(1), input: z.record(z.stri
 const textBody = z.object({ text: z.string() });
 const idParams = z.object({ id: z.string() });
 
-/** Erreur d'API : statut HTTP et message français renvoyé tel quel dans `{ erreur }`. */
-class ApiError extends Error {
-  constructor(
-    readonly status: number,
-    message: string,
-  ) {
-    super(message);
-  }
-}
-
-const invalid = () => new ApiError(400, 'Requête invalide');
-
 /** Un lancement dans l'un de ces états a encore besoin de la fiche de son agent. */
 const EN_COURS: RunState[] = ['queued', 'running', 'waiting_user', 'quota_paused', 'delivered'];
 
@@ -102,12 +98,6 @@ function clientErrorMessage(status: number): string {
   if (status === 413) return 'Requête trop volumineuse';
   if (status === 415) return 'Type de contenu non pris en charge';
   return 'Requête invalide';
-}
-
-function parse<T>(schema: z.ZodType<T>, value: unknown): T {
-  const res = schema.safeParse(value);
-  if (!res.success) throw invalid();
-  return res.data;
 }
 
 /** `Content-Disposition` d'un téléchargement : nom de repli en ASCII et nom exact (RFC 5987). */
@@ -207,6 +197,16 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
   const deliverables = (run: Run): string | null => {
     const sheet = sheets.get(run.agentId);
     return sheet?.livrable === 'fichier' ? sheet.ecriture : null;
+  };
+  const conversation = (run: Run): boolean => isDiscussion(run.agentId);
+  /** Une discussion se poursuit : elle ne se valide ni ne se rejette. */
+  const refuserSurDiscussion = (run: Run) => {
+    if (conversation(run)) throw new ApiError(409, 'Une discussion ne se valide pas : réponds-lui');
+  };
+  /** Le message envoyé depuis le Hub rejoint le fil de la discussion. */
+  const noter = (run: Run, text: string): Run => {
+    if (conversation(run)) repo.appendEvent(run.id, { kind: 'user', payload: { text, hub: true } });
+    return run;
   };
   const readText = (body: unknown): string => {
     const { text } = parse(textBody, body);
@@ -347,24 +347,30 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
     api.post('/api/runs/:id/answer', async (req) => {
       const { id } = parse(idParams, req.params);
       findRun(id);
-      return runner.answer(id, readText(req.body));
+      const text = readText(req.body);
+      return noter(runner.answer(id, text), text);
     });
 
     api.post('/api/runs/:id/retouch', async (req) => {
       const { id } = parse(idParams, req.params);
       findRun(id);
-      return runner.retouch(id, readText(req.body));
+      const text = readText(req.body);
+      return noter(runner.retouch(id, text), text);
     });
 
     api.post('/api/runs/:id/cancel', async (req) => {
       const { id } = parse(idParams, req.params);
       findRun(id);
-      return runner.cancel(id);
+      const run = runner.cancel(id);
+      // Arrêter une réponse ne ferme pas la discussion.
+      return conversation(run) ? repo.apply(id, 'reopen') : run;
     });
 
     api.post('/api/runs/:id/validate', async (req) => {
       const { id } = parse(idParams, req.params);
-      if (sheets.get(findRun(id).agentId)?.livrable === 'deploiement') {
+      const run = findRun(id);
+      refuserSurDiscussion(run);
+      if (sheets.get(run.agentId)?.livrable === 'deploiement') {
         throw new ApiError(409, 'Validation des déploiements pas encore disponible');
       }
       return runner.validate(id);
@@ -372,7 +378,7 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
 
     api.post('/api/runs/:id/reject', async (req) => {
       const { id } = parse(idParams, req.params);
-      findRun(id);
+      refuserSurDiscussion(findRun(id));
       return runner.reject(id);
     });
 
@@ -382,6 +388,18 @@ export function buildServer(deps: ServerDeps): FastifyInstance {
       return runner.retry(id);
     });
   });
+
+  if (deps.discussions) {
+    const { discussions } = deps;
+    void app.register(async (routes) => {
+      registerDiscussions(routes, {
+        ...discussions,
+        repo,
+        sheets,
+        changed: () => broadcast({ type: 'agents', agents: views() }),
+      });
+    });
+  }
 
   // Contexte à part : seul l'envoi de pièces jointes accepte des octets bruts, et rien d'autre.
   void app.register(async (files) => {

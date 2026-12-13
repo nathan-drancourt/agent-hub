@@ -91,6 +91,34 @@ export class RunRepo {
     return run;
   }
 
+  /** Discussion venue d'ailleurs : déjà répondue, avec sa session et son historique. */
+  createImported(agentId: string, sessionId: string, messages: { kind: 'user' | 'text'; text: string }[]): Run {
+    const ts = this.now();
+    const id = randomUUID();
+    const derniere = messages.findLast((m) => m.kind === 'text')?.text ?? null;
+    this.db.transaction(() => {
+      this.db
+        .prepare(
+          `INSERT INTO runs (id, agent_id, state, input, session_id, outcome_text, created_at, updated_at)
+           VALUES (?, ?, 'delivered', '{}', ?, ?, ?, ?)`,
+        )
+        .run(id, agentId, sessionId, derniere, ts, ts);
+      const insert = this.db.prepare('INSERT INTO events (run_id, ts, kind, payload) VALUES (?, ?, ?, ?)');
+      for (const m of messages) insert.run(id, ts, m.kind, JSON.stringify({ text: m.text }));
+    })();
+    const run = this.get(id)!;
+    this.bus.emit('run', run);
+    return run;
+  }
+
+  /** Efface tous les lancements d'un agent et leurs journaux. */
+  removeAgent(agentId: string): void {
+    this.db.transaction(() => {
+      this.db.prepare('DELETE FROM events WHERE run_id IN (SELECT id FROM runs WHERE agent_id = ?)').run(agentId);
+      this.db.prepare('DELETE FROM runs WHERE agent_id = ?').run(agentId);
+    })();
+  }
+
   get(id: string): Run | null {
     const row = this.db.prepare('SELECT * FROM runs WHERE id = ?').get(id) as RunRow | undefined;
     return row ? toRun(row) : null;

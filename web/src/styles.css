@@ -1347,3 +1347,70 @@ button:focus-visible {
 .edit-agent {
   margin: 12px 0;
 }
+
+/* Discussions envoyées depuis le PC. */
+.discussions,
+.chat-messages {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0 0 16px;
+  padding: 0;
+  list-style: none;
+}
+
+.discussions a {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  min-height: 56px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--agent);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text);
+  text-decoration: none;
+}
+
+.discussion-title {
+  font-weight: 600;
+}
+
+.discussion-last {
+  display: -webkit-box;
+  width: 100%;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.chat-messages li {
+  max-width: 92%;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+
+.chat-messages li.mine {
+  align-self: flex-end;
+  border-color: var(--action);
+  background: rgb(31 111 235 / 18%);
+}
+
+.chat-actions {
+  display: flex;
+  gap: 8px;
+  margin: 8px 0;
+}
+
+.button.chat-delete {
+  margin: 24px auto 0;
+}

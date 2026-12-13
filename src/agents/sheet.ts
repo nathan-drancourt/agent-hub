@@ -19,6 +19,8 @@ export type AgentSheet = {
   scripts: string[];
   planification: string | null;
   delaiMaxMinutes: number;
+  /** Discussion poursuivie : pas de marqueurs de fin de tour, et aucun réglage lu dans son dossier. */
+  conversation: boolean;
 };
 
 const schema = z.strictObject({
@@ -43,6 +45,7 @@ const schema = z.strictObject({
   delaiMaxMinutes: z.number().int().positive().default(30),
   ecriture: z.string().min(1).optional(),
   scripts: z.array(z.string().min(1)).optional(),
+  conversation: z.boolean().default(false),
 }).refine((f) => f.scripts === undefined || f.ecriture !== undefined, {
   message: '`scripts` exige `ecriture`',
   path: ['scripts'],

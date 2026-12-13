@@ -11,6 +11,13 @@ export const SYSTEM_APPEND = [
   "Pour lancer le script d'un skill, exécute une seule commande à la fois de la forme node <chemin absolu du script> … depuis ton dossier de travail et ne lui donne que des fichiers de ce dossier.",
 ].join('\n');
 
+const SYSTEM_CONVERSATION = [
+  "Tu poursuis une discussion commencée sur le PC de l'utilisateur, qui te répond maintenant depuis son téléphone.",
+  'Tu tournes sur un serveur Linux : les chemins Windows de l’historique n’existent plus, ses fichiers sont dans le dossier courant.',
+  "Tu ne peux ni lancer de commande ni aller sur internet. Dis-le quand une demande en a besoin.",
+  'Tu ne pousses jamais sur la branche main.',
+].join('\n');
+
 export function buildInitialPrompt(sheet: AgentSheet, input: Record<string, string>): string {
   const lignes: string[] = [];
   if (sheet.skills.length > 0) lignes.push(`Utilise les skills : ${sheet.skills.join(', ')}.`);
@@ -63,11 +70,13 @@ export function buildClaudeArgs(sheet: AgentSheet, resumeSessionId: string | nul
     // Toujours explicite : un settings.json de l'utilisateur ne doit pas élargir le mode.
     '--permission-mode', 'default',
     '--tools', TOOLS,
-    '--append-system-prompt', SYSTEM_APPEND,
+    '--append-system-prompt', sheet.conversation ? SYSTEM_CONVERSATION : SYSTEM_APPEND,
     '--allowedTools', allowRules(sheet).join(','),
   ];
   args.push('--disallowedTools', [...new Set([...sheet.permissions.deny, ...GLOBAL_DENY])].join(','));
   args.push(...NO_MCP);
+  // Le dossier d'une discussion vient de l'extérieur : aucun réglage ni hook n'y est lu.
+  if (sheet.conversation) args.push('--setting-sources', 'user');
   // Hooks pour toutes les fiches : PreToolUse verrouille Bash, l'écriture et Skill ; PermissionRequest
   // accorde seulement l'écriture dans `ecriture` et les scripts listés (dossiers .claude protégés en -p).
   args.push('--settings', permissionSettings());

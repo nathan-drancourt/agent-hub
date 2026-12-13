@@ -41,10 +41,14 @@ export function listSkills(claudeHome: string): string[] {
 }
 
 /** Une fiche abîmée est ignorée : elle ne doit pas empêcher le Hub de démarrer. */
-export function loadCustom(dir: string, log: (message: string, err: unknown) => void = () => {}): Map<string, AgentSheet> {
+export function loadCustom(
+  dir: string,
+  log: (message: string, err: unknown) => void = () => {},
+  prefixe = PREFIXE,
+): Map<string, AgentSheet> {
   const fiches = new Map<string, AgentSheet>();
   if (!fs.existsSync(dir)) return fiches;
-  for (const fichier of fs.readdirSync(dir).filter((f) => f.startsWith(PREFIXE) && f.endsWith('.yaml')).sort()) {
+  for (const fichier of fs.readdirSync(dir).filter((f) => f.startsWith(prefixe) && f.endsWith('.yaml')).sort()) {
     const id = fichier.slice(0, -'.yaml'.length);
     try {
       fiches.set(id, parseSheet(id, fs.readFileSync(path.join(dir, fichier), 'utf8')));

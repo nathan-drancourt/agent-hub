@@ -72,6 +72,8 @@ export const api = {
       ACTION_EXPIRED,
       id === null ? 'POST' : 'PUT',
     ),
+  deleteDiscussion: (id: string) =>
+    post<{ id: string }>(`/api/discussions/${encodeURIComponent(id)}`, undefined, ACTION_TIMEOUT_MS, ACTION_EXPIRED, 'DELETE'),
   deleteAgent: (id: string) => post<AgentsChange>(agentUrl(id), undefined, ACTION_TIMEOUT_MS, ACTION_EXPIRED, 'DELETE'),
   run: (id: string, after = 0) => read<{ run: Run; events: Ev[] }>(`${runUrl(id)}?after=${after}`),
   // Le brouillon dit déjà qu'un lancement sans réponse est peut-être parti : le message reste celui du réseau coupé.

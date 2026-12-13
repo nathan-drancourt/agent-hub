@@ -57,6 +57,21 @@ Sur l'accueil, « Nouvel agent » : un nom, les skills à utiliser, ce que l'age
 
 Le Hub n'ayant pas de mot de passe, un agent créé ainsi a des droits fixes : lire, utiliser ses skills et écrire dans son propre dossier. Il ne lance pas de script et ne va pas sur internet. Les fiches sont rangées dans `/var/lib/agent-hub/perso` et survivent aux mises à jour.
 
+## Retrouver ses discussions du PC
+
+Sur le PC, une fois le Hub à jour :
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\pc\envoyer-discussions.ps1
+```
+
+Le script liste les discussions de l'application Claude, envoie celles que tu choisis (avec les fichiers de leur dossier) par le réseau local et retire les clés qu'il reconnaît. Elles apparaissent sous « Discussions » et se poursuivent comme une messagerie.
+
+- La copie va dans un seul sens : ce que tu écris sur le Hub ne revient pas sur le PC.
+- Pendant une réponse, Claude lit les fichiers et n'écrit que des documents (.md, .txt, .json, .csv, .docx, .pdf, .html). Il ne lance pas de commande et ne va pas sur internet.
+- Les fichiers cachés et les dépendances ne sont pas envoyés.
+- Le Hub n'a pas de mot de passe : qui atteint le Hub peut lire ces discussions.
+
 ## Contenu
 
 | Chemin | Rôle |

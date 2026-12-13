@@ -59,6 +59,7 @@ beforeEach(() => {
     dbPath: ':memory:',
     agentsDir: 'agents',
     persoDir: path.join(os.tmpdir(), 'agent-hub-inutilise'),
+    discussionsDir: '.',
     workRoot: fs.mkdtempSync(path.join(os.tmpdir(), 'agent-hub-work-')),
     claudeHome: os.tmpdir(),
     filesDir: path.join(os.tmpdir(), 'agent-hub-inutilise'),
@@ -304,7 +305,7 @@ test('agents : ni permissions, ni dossiers, ni scripts', async () => {
   const agents = (await get('/api/agents')).json() as Record<string, unknown>[];
   for (const agent of agents) {
     expect(Object.keys(agent).sort()).toEqual(
-      ['couleur', 'entrees', 'id', 'livrable', 'modifiable', 'nom', 'planification', 'skills'],
+      ['conversation', 'couleur', 'entrees', 'id', 'livrable', 'modifiable', 'nom', 'planification', 'skills'],
     );
   }
   expect(agents.find((a) => a.id === 'fake')).toEqual({
@@ -316,6 +317,7 @@ test('agents : ni permissions, ni dossiers, ni scripts', async () => {
     livrable: 'texte',
     planification: null,
     modifiable: false,
+    conversation: false,
   });
 });
 

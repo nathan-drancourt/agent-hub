@@ -32,6 +32,7 @@ const hub = await start(
     DB_PATH: path.join(tmp, 'hub.db'),
     AGENTS_DIR: agents,
     AGENTS_PERSO_DIR: path.join(tmp, 'perso'),
+    DISCUSSIONS_DIR: path.join(tmp, 'discussions'),
     WEB_DIR: root('dist', 'web'),
     FILES_DIR: path.join(tmp, 'files'),
     WORK_ROOT: path.join(tmp, 'work'),
