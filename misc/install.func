@@ -52,6 +52,7 @@ install_code() {
   mv "$new" "$APP_DIR"
   rm -rf "$old"
   install -m 0644 "$APP_DIR/deploy/agent-hub.service" /etc/systemd/system/agent-hub.service
-  install -m 0755 "$APP_DIR/tools/bin/agent-hub-setup" "$APP_DIR/tools/bin/agent-hub-update" /usr/local/sbin/
+  # /usr/bin : « pct enter » n'a pas toujours /usr/local dans son PATH.
+  install -m 0755 "$APP_DIR/tools/bin/agent-hub-setup" "$APP_DIR/tools/bin/agent-hub-update" /usr/bin/
   systemctl daemon-reload
 }

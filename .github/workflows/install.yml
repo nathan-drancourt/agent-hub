@@ -19,6 +19,8 @@ jobs:
           chmod +x /usr/local/bin/systemctl
       - name: Installation
         run: bash install/agent-hub-install.sh
+      - name: Les commandes sont trouvées avec le PATH réduit de « pct enter »
+        run: env -i PATH=/sbin:/bin:/usr/sbin:/usr/bin sh -c 'command -v agent-hub-setup && command -v agent-hub-update'
       - name: Le Hub démarre et répond
         run: |
           su agenthub -c 'mkdir -p /home/agenthub/.claude && cd /opt/agent-hub &&
