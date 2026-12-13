@@ -7,7 +7,10 @@ const answer = (body: string, status = 200) => {
   return fetch;
 };
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 test('un refus de l’API devient une erreur avec son message et son statut', async () => {
   answer('{"erreur":"Le texte est vide"}', 400);
@@ -52,4 +55,64 @@ test('envoi et lancement sont abandonnés après un délai, pour ne pas bloquer 
   await api.create('fake', { idee: 'x' });
   await api.upload(new File(['abc'], 'a.txt'));
   for (const [, init] of fetch.mock.calls) expect(init!.signal).toBeInstanceOf(AbortSignal);
+});
+
+/** Des requêtes sans réponse, et des délais que le test fait expirer lui-même. */
+const hang = () => {
+  const delays: number[] = [];
+  const controllers: AbortController[] = [];
+  vi.spyOn(AbortSignal, 'timeout').mockImplementation((ms) => {
+    const controller = new AbortController();
+    delays.push(ms);
+    controllers.push(controller);
+    return controller.signal;
+  });
+  vi.stubGlobal(
+    'fetch',
+    (_url: string, init?: RequestInit) =>
+      new Promise<Response>((_resolve, reject) => init?.signal?.addEventListener('abort', () => reject(new Error('abort')))),
+  );
+  const expire = () => controllers.forEach((c) => c.abort());
+  return { delays, expire };
+};
+
+const EXPIRED = 'Le Hub n’a pas répondu à temps. L’action est peut-être passée, ou non : vérifie l’état avant de recommencer.';
+
+test('une action sans réponse est abandonnée après 20 s et dit qu’elle est peut-être passée', async () => {
+  const { delays, expire } = hang();
+  const actions = [
+    api.answer('r1', 'oui'),
+    api.retouch('r1', 'court'),
+    api.cancel('r1'),
+    api.validate('r1'),
+    api.reject('r1'),
+    api.retry('r1'),
+  ].map((action) => expect(action).rejects.toThrow(EXPIRED));
+  expect(delays).toEqual(Array(6).fill(20_000));
+  expire();
+  await Promise.all(actions);
+}, 1_000);
+
+test('délai expiré pendant la lecture de la réponse : même message', async () => {
+  const controller = new AbortController();
+  vi.spyOn(AbortSignal, 'timeout').mockReturnValue(controller.signal);
+  vi.stubGlobal('fetch', async () => ({
+    ok: true,
+    status: 200,
+    json: async () => {
+      controller.abort();
+      throw new Error('abort');
+    },
+  }));
+  await expect(api.validate('r1')).rejects.toThrow(EXPIRED);
+});
+
+test('lancement et envoi gardent leurs délais et leur message', async () => {
+  const { delays, expire } = hang();
+  const pending = [api.create('fake', {}), api.upload(new File(['abc'], 'a.txt'))].map((p) =>
+    expect(p).rejects.toThrow(/^Hub injoignable$/),
+  );
+  expect(delays).toEqual([20_000, 120_000]);
+  expire();
+  await Promise.all(pending);
 });

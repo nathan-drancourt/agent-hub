@@ -17,32 +17,42 @@ const READ_TIMEOUT_MS = 15_000;
 /** Pour que l'écran de lancement ne reste pas bloqué : un envoi de 10 Mo en 4G faible prend son temps. */
 const CREATE_TIMEOUT_MS = 20_000;
 const UPLOAD_TIMEOUT_MS = 120_000;
+/** Une action (réponse, validation, arrêt…) ne laisse pas non plus ses boutons bloqués. */
+const ACTION_TIMEOUT_MS = 20_000;
+const ACTION_EXPIRED =
+  'Le Hub n’a pas répondu à temps. L’action est peut-être passée, ou non : vérifie l’état avant de recommencer.';
+const UNREACHABLE = 'Hub injoignable';
 
-async function request<T>(url: string, init: RequestInit): Promise<T> {
+/** `expired` : le message à donner quand c'est le délai de `init.signal` qui a coupé la requête. */
+async function request<T>(url: string, init: RequestInit, expired = UNREACHABLE): Promise<T> {
   let res: Response;
   let body: unknown;
   try {
     res = await fetch(url, init);
     body = await res.json().catch(() => null);
   } catch {
-    throw new Error('Hub injoignable');
+    throw new Error(init.signal?.aborted ? expired : UNREACHABLE);
   }
   if (!res.ok) {
     const erreur = (body as { erreur?: unknown } | null)?.erreur;
     throw new ApiError(typeof erreur === 'string' ? erreur : `Erreur ${res.status}`, res.status);
   }
-  if (body === null) throw new Error('Réponse illisible du Hub');
+  if (body === null) throw new Error(init.signal?.aborted ? expired : 'Réponse illisible du Hub');
   return body as T;
 }
 
 const read = <T>(url: string) => request<T>(url, { signal: AbortSignal.timeout(READ_TIMEOUT_MS) });
 
-const post = <T>(url: string, json?: unknown, timeoutMs?: number) =>
-  request<T>(url, {
-    method: 'POST',
-    ...(json !== undefined && { headers: { 'content-type': 'application/json' }, body: JSON.stringify(json) }),
-    ...(timeoutMs !== undefined && { signal: AbortSignal.timeout(timeoutMs) }),
-  });
+const post = <T>(url: string, json?: unknown, timeoutMs = ACTION_TIMEOUT_MS, expired = ACTION_EXPIRED) =>
+  request<T>(
+    url,
+    {
+      method: 'POST',
+      ...(json !== undefined && { headers: { 'content-type': 'application/json' }, body: JSON.stringify(json) }),
+      signal: AbortSignal.timeout(timeoutMs),
+    },
+    expired,
+  );
 
 const runUrl = (id: string) => `/api/runs/${encodeURIComponent(id)}`;
 
@@ -50,7 +60,9 @@ export const api = {
   agents: () => read<AgentView[]>('/api/agents'),
   runs: () => read<Run[]>('/api/runs'),
   run: (id: string, after = 0) => read<{ run: Run; events: Ev[] }>(`${runUrl(id)}?after=${after}`),
-  create: (agentId: string, input: Record<string, string>) => post<Run>('/api/runs', { agentId, input }, CREATE_TIMEOUT_MS),
+  // Le brouillon dit déjà qu'un lancement sans réponse est peut-être parti : le message reste celui du réseau coupé.
+  create: (agentId: string, input: Record<string, string>) =>
+    post<Run>('/api/runs', { agentId, input }, CREATE_TIMEOUT_MS, UNREACHABLE),
   answer: (id: string, text: string) => post<Run>(`${runUrl(id)}/answer`, { text }),
   retouch: (id: string, text: string) => post<Run>(`${runUrl(id)}/retouch`, { text }),
   cancel: (id: string) => post<Run>(`${runUrl(id)}/cancel`),

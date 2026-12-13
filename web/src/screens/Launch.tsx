@@ -192,11 +192,12 @@ function LaunchForm({ agent }: { agent: AgentView }) {
 
   const onSubmit = (event: FormEvent) => {
     event.preventDefault();
+    const submittedFrom = location.hash;
     drafts.launch(agent.id, input, (run) => {
       apply(run);
       // Remplacé, pas empilé : le retour arrière ne ramène pas sur une demande déjà partie. Si on est allé voir
-      // ailleurs entre-temps, on y reste.
-      if (location.hash.startsWith('#/lancer')) location.replace(`#/run/${encodeURIComponent(run.id)}`);
+      // ailleurs entre-temps (autre écran ou autre agent), on y reste.
+      if (location.hash === submittedFrom) location.replace(`#/run/${encodeURIComponent(run.id)}`);
     });
   };
 

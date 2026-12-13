@@ -275,6 +275,12 @@ exit
 
 Résultat attendu : `git pull` et `git push --dry-run` réussissent sans rien demander. Les dossiers `linkedin` et `cv` doivent exister, sinon les agents correspondants ne peuvent pas démarrer.
 
+Une fois le clone vérifié, supprimez l'ancienne configuration mise de côté. Le service n'en a pas besoin.
+
+```bash
+rm -rf /home/agenthub/.claude.avant
+```
+
 ## 7. Écrire `/etc/agent-hub/env`
 
 Générez d'abord un sujet ntfy long et aléatoire. Toute personne qui connaît le sujet peut lire vos notifications.
@@ -467,12 +473,14 @@ Le Hub ne demande aucune authentification. Tout appareil de votre réseau Tailsc
 
 ## 12. Ajouter l'application au téléphone
 
-Installez Tailscale sur le téléphone, connectez-le au même compte et activez-le en laissant actif l'usage du DNS de Tailscale (MagicDNS). Ouvrez ensuite `https://<machine>.<tailnet>.ts.net`.
+Installez Tailscale sur le téléphone, connectez-le au même compte et activez-le en laissant actif l'usage du DNS de Tailscale (MagicDNS). Un seul VPN peut être actif à la fois sur le téléphone. Ce doit être Tailscale. Ouvrez ensuite `https://<machine>.<tailnet>.ts.net`.
 
 - **iPhone (Safari)** : bouton de partage, puis **Sur l'écran d'accueil**.
 - **Android (Chrome)** : menu à trois points, puis **Ajouter à l'écran d'accueil** ou **Installer l'application**.
 
 L'icône ouvre l'interface en plein écran. Elle ne fonctionne pas hors ligne : Tailscale doit être actif. Toucher une notification ntfy ouvre le lancement dans le navigateur.
+
+Sur iPhone, si un téléchargement reste bloqué dans l'application installée, ouvrez le Hub dans Safari.
 
 **Dictée** : le bouton **Dicter** utilise la reconnaissance vocale du navigateur. Il n'apparaît qu'en HTTPS et seulement si le navigateur la propose. **L'audio peut alors être envoyé à l'éditeur du navigateur** (Google pour Chrome, Apple pour Safari) : ne dictez rien de confidentiel. Si la dictée échoue depuis l'icône (ce peut être le cas sur iPhone), ouvrez la même adresse dans le navigateur ou utilisez le micro du clavier.
 

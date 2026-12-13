@@ -173,6 +173,25 @@ test('quitter puis revenir pendant le lancement : ni second envoi ni saut d’é
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Mes agents');
 });
 
+test('changer d’agent pendant le lancement : on reste sur le nouvel agent', async ({ page, request }) => {
+  await remplir(page, 'Une idée');
+  const avant = await compter(request);
+  let liberer = () => {};
+  const attente = new Promise<void>((done) => (liberer = done));
+  await page.route('**/api/runs', async (route) => {
+    if (route.request().method() === 'POST') await attente;
+    await route.continue();
+  });
+  await lancer(page).click();
+  await expect(lancer(page)).toHaveText('Lancement…');
+  await agent(page, 'Agent documents').check();
+  liberer();
+  await expect.poll(() => compter(request)).toBe(avant + 1);
+  await page.waitForTimeout(300);
+  await expect(page).toHaveURL(/#\/lancer\?agent=documents$/);
+  await expect(agent(page, 'Agent documents')).toBeChecked();
+});
+
 test('une pièce envoyée pendant qu’on est ailleurs est là au retour', async ({ page }) => {
   await page.goto('/#/lancer?agent=factice');
   let liberer = () => {};
