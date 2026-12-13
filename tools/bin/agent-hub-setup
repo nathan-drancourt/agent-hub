@@ -49,7 +49,7 @@ valid_ip() { [[ "$1" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; }
 setup_netbird() {
   section "1/5 NetBird"
   ensure_network_tools
-  local url="" key="" keyfile ok=0 i
+  local url="" key="" keyfile ok=0
   if [[ "$(nb_field connected)" != "true" ]]; then
     cat <<EOF
     Dans le tableau de bord NetBird, créez une clé d'installation
@@ -73,7 +73,7 @@ EOF
     rm -f "$keyfile"
     ((ok)) || die "Connexion à NetBird impossible : vérifiez l'adresse et la clé."
   fi
-  for i in $(seq 1 15); do
+  for _ in $(seq 1 15); do
     [[ "$(nb_field connected)" == "true" && -n "$(nb_field ip)" ]] && break
     sleep 2
   done

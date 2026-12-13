@@ -29,6 +29,7 @@ jobs:
           curl -fsS --retry 15 --retry-delay 1 --retry-connrefused http://127.0.0.1:8787/api/agents | grep linkedin-post
       - name: Certificat privé et Caddy (comme à la mise en service)
         run: |
+          apt-get -qq install -y procps >/dev/null
           pkill -f 'node dist/main.js'
           sleep 1
           su agenthub -c 'cd /opt/agent-hub &&
