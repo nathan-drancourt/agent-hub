@@ -403,7 +403,7 @@ Les deux dernières commandes sont nécessaires : une archive créée sous Windo
 
 ```bash
 cd /opt/agent-hub
-npm ci --include=dev
+npm ci --include=dev --ignore-scripts
 npm run build
 ls dist/main.js dist/web/index.html dist/web/manifest.webmanifest
 ```
@@ -673,7 +673,7 @@ Mettez ensuite à jour `/opt/agent-hub`. Avec la méthode A, poussez la correcti
 
 ```bash
 cd /opt/agent-hub &&
-  npm ci --include=dev &&
+  npm ci --include=dev --ignore-scripts &&
   npm run build &&
   cp deploy/agent-hub.service /etc/systemd/system/ &&
   systemctl daemon-reload &&

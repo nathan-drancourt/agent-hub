@@ -1,0 +1,30 @@
+name: installation
+
+# Rejoue l'installation du conteneur dans un Debian 12 neuf, comme sur le LXC.
+on:
+  push:
+    paths: ['install/**', 'misc/**', 'deploy/**', 'package.json', 'package-lock.json', '.github/workflows/install.yml']
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  debian-12:
+    runs-on: ubuntu-latest
+    container: debian:12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Doublure de systemd (absent d'un conteneur Docker)
+        run: |
+          printf '#!/bin/sh\nexit 0\n' > /usr/local/bin/systemctl
+          chmod +x /usr/local/bin/systemctl
+      - name: Installation
+        run: bash install/agent-hub-install.sh
+      - name: Le Hub démarre et répond
+        run: |
+          su agenthub -c 'mkdir -p /home/agenthub/.claude && cd /opt/agent-hub &&
+            HOST=127.0.0.1 AGENTS_DIR=/opt/agent-hub/agents CLAUDE_HOME=/home/agenthub/.claude \
+            CLAUDE_BIN=/home/agenthub/.local/bin/claude node dist/main.js > /tmp/hub.log 2>&1 &'
+          curl -fsS --retry 15 --retry-delay 1 --retry-connrefused http://127.0.0.1:8787/api/agents | grep linkedin-post
+      - name: Journaux en cas d'échec
+        if: failure()
+        run: cat /var/log/agent-hub-install.log /tmp/hub.log || true

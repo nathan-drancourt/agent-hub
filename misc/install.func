@@ -44,7 +44,7 @@ install_code() {
   # Le code appartient à root : le service le lit sans pouvoir le modifier.
   chown -R root:root "$new"
   chmod -R u=rwX,go=rX "$new"
-  run "Dépendances (npm ci)" npm --prefix "$new" ci --include=dev
+  run "Dépendances (npm ci)" npm --prefix "$new" ci --include=dev --ignore-scripts
   run "Construction (serveur et interface)" npm --prefix "$new" run build
   [[ -f "$new/dist/main.js" && -f "$new/dist/web/index.html" ]] || die "Construction incomplète dans $new"
   systemctl stop agent-hub >>"$LOG" 2>&1 || true
