@@ -3,7 +3,7 @@ name: installation
 # Rejoue l'installation du conteneur dans un Debian 12 neuf, comme sur le LXC.
 on:
   push:
-    paths: ['install/**', 'misc/**', 'deploy/**', 'package.json', 'package-lock.json', '.github/workflows/install.yml']
+    paths: ['install/**', 'misc/**', 'tools/**', 'src/**', 'deploy/**', 'package.json', 'package-lock.json', '.github/workflows/install.yml']
   pull_request:
   workflow_dispatch:
 
