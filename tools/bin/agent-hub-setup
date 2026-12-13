@@ -2,6 +2,7 @@
 # ---------------------------------------------------------------------------
 #  agent-hub-setup : mise en service, à lancer en root dans le conteneur.
 #  Relance possible à tout moment : ce qui est déjà fait est conservé.
+#  « agent-hub-setup lan <adresse> » ouvre aussi le Hub à un poste du réseau local.
 #  Les secrets sont saisis ici, jamais passés en argument d'une commande.
 # ---------------------------------------------------------------------------
 set -Eeuo pipefail
@@ -37,7 +38,7 @@ nb_field() {
     process.stdin.on("data", (d) => (s += d)).on("end", () => {
       let j = {};
       try { j = JSON.parse(s); } catch {}
-      const v = { connected: j.management?.connected, ip: (j.netbirdIp ?? "").split("/")[0], name: (j.fqdn ?? "").replace(/\.$/, "") };
+      const v = { connected: j.management?.connected, ip: (j.netbirdIp ?? "").split("/")[0], cidr: j.netbirdIp, name: (j.fqdn ?? "").replace(/\.$/, "") };
       process.stdout.write(String(v[process.argv[1]] ?? ""));
     });' "$1"
 }
@@ -45,6 +46,11 @@ nb_field() {
 valid_url() { [[ "$1" =~ ^https://[A-Za-z0-9.-]+(:[0-9]+)?/?$ ]]; }
 valid_name() { [[ "$1" =~ ^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$ ]]; }
 valid_ip() { [[ "$1" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; }
+
+# Une seule adresse privée, sans masque : une faute de frappe ne doit pas ouvrir tout un réseau.
+valid_lan_ip() {
+  valid_ip "$1" && [[ "$1" =~ ^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.) ]]
+}
 
 setup_netbird() {
   section "1/5 NetBird"
@@ -145,8 +151,16 @@ EOF
   msg_ok "Nouveau certificat (valable 820 jours) : à installer sur le téléphone"
 }
 
-# Caddy n'écoute que sur l'adresse NetBird. Le port 80 ne sert que le certificat.
+# Sans 4e argument, Caddy n'écoute que sur l'adresse NetBird. Avec une liste
+# d'adresses autorisées, il écoute partout et refuse toutes les autres.
+# Le port 80 sert le certificat et renvoie le reste vers HTTPS.
 write_caddyfile() {
+  local listen="bind $2" refuse=""
+  if [[ -n "${4:-}" ]]; then
+    listen=""
+    refuse="@refuses not remote_ip $4
+		respond @refuses 403"
+  fi
   cat >"$CADDYFILE" <<EOF
 {
 	admin off
@@ -154,19 +168,25 @@ write_caddyfile() {
 }
 
 http://$1 {
-	bind $2
-	handle /agent-hub-ca.crt {
-		root * $CERT_DIR/public
-		header Content-Type application/x-x509-ca-cert
-		file_server
+	$listen
+	route {
+		$refuse
+		handle /agent-hub-ca.crt {
+			root * $CERT_DIR/public
+			header Content-Type application/x-x509-ca-cert
+			file_server
+		}
+		redir https://$1{uri}
 	}
-	respond 404
 }
 
 https://$1 {
-	bind $2
+	$listen
 	tls $CERT_DIR/leaf.crt $CERT_DIR/leaf.key
-	reverse_proxy 127.0.0.1:$3
+	route {
+		$refuse
+		reverse_proxy 127.0.0.1:$3
+	}
 }
 EOF
 }
@@ -280,7 +300,10 @@ start_and_publish() {
   msg_ok "Service actif"
 
   make_cert "$HOST_NAME"
-  write_caddyfile "$HOST_NAME" "$NB_IP" "$port"
+  local lan allowed="" code=""
+  lan="$(env_get LAN_CLIENTS)"
+  [[ -z "$lan" ]] || allowed="$(nb_field cidr) $lan"
+  write_caddyfile "$HOST_NAME" "$NB_IP" "$port" "$allowed"
   caddy validate --config "$CADDYFILE" --adapter caddyfile >>"$LOG" 2>&1 || die "Configuration Caddy refusée (voir $LOG)."
   # Au démarrage, l'adresse NetBird peut arriver après Caddy : il réessaie.
   mkdir -p "$UNIT_DIR/caddy.service.d"
@@ -300,11 +323,48 @@ EOF
   curl -fsS --retry 10 --retry-delay 1 --retry-connrefused --cacert "$CERT_DIR/public/agent-hub-ca.crt" \
     --resolve "$HOST_NAME:443:$NB_IP" "https://$HOST_NAME/api/agents" >/dev/null \
     || die "Caddy ne répond pas : journalctl -u caddy -n 50"
-  if ! only_on 443 "$NB_IP" || ! only_on 80 "$NB_IP"; then
-    systemctl stop caddy
-    die "Caddy écoutait aussi hors de NetBird : arrêté."
+  if [[ -n "$allowed" ]]; then
+    # La boucle locale n'est pas dans la liste : elle doit être refusée.
+    code="$(curl -s -o /dev/null -w '%{http_code}' --cacert "$CERT_DIR/public/agent-hub-ca.crt" \
+      --resolve "$HOST_NAME:443:127.0.0.1" "https://$HOST_NAME/api/agents" || true)"
+    if [[ "$code" != "403" ]]; then
+      systemctl stop caddy
+      die "Le filtre d'adresses ne refuse pas les inconnus : Caddy arrêté."
+    fi
+    msg_ok "Publié en HTTPS pour NetBird et $lan seulement"
+  else
+    if ! only_on 443 "$NB_IP" || ! only_on 80 "$NB_IP"; then
+      systemctl stop caddy
+      die "Caddy écoutait aussi hors de NetBird : arrêté."
+    fi
+    msg_ok "Publié en HTTPS sur NetBird seulement"
   fi
-  msg_ok "Publié en HTTPS sur NetBird seulement"
+}
+
+# agent-hub-setup lan <adresse>|non
+setup_lan() {
+  local ip="${1:-}" ct_ip
+  [[ "$ip" == "non" ]] || valid_lan_ip "$ip" \
+    || die "Usage : agent-hub-setup lan <adresse locale de votre PC, ex. 192.168.1.20> ou lan non"
+  [[ -f "$ENV_FILE" ]] || die "Lancez d'abord agent-hub-setup sans argument."
+  HOST_NAME="$(nb_field name)"
+  NB_IP="$(nb_field ip)"
+  valid_name "$HOST_NAME" && valid_ip "$NB_IP" || die "NetBird n'est pas connecté : netbird status"
+  if [[ "$ip" == "non" ]]; then env_set LAN_CLIENTS ""; else env_set LAN_CLIENTS "$ip"; fi
+  start_and_publish
+  [[ "$ip" != "non" ]] || return 0
+  ct_ip="$(ip -4 -o addr show dev eth0 2>/dev/null | awk '{split($4, a, "/"); print a[1]; exit}')"
+  cat <<EOF
+
+   Sur le PC Windows ($ip), dans PowerShell « en tant qu'administrateur » :
+
+   Add-Content "\$env:SystemRoot\System32\drivers\etc\hosts" "${ct_ip:-<adresse-du-conteneur>} $HOST_NAME"
+   Invoke-WebRequest http://$HOST_NAME/agent-hub-ca.crt -OutFile "\$HOME\Downloads\agent-hub-ca.crt"
+   certutil -user -addstore Root "\$HOME\Downloads\agent-hub-ca.crt"
+
+   Puis ouvrez https://$HOST_NAME
+   Gardez des adresses fixes (réservation dans la box) pour le PC et le conteneur.
+EOF
 }
 
 summary() {
@@ -328,8 +388,12 @@ EOF
 
 main() {
   [[ "$(id -u)" -eq 0 ]] || die "Lancez agent-hub-setup en root."
-  [[ -t 0 ]] || die "agent-hub-setup pose des questions : lancez-le depuis « pct enter »."
+  [[ "${1:-}" == "lan" || -t 0 ]] || die "agent-hub-setup pose des questions : lancez-le depuis « pct enter »."
   umask 022
+  if [[ "${1:-}" == "lan" ]]; then
+    setup_lan "${2:-}"
+    return
+  fi
   mkdir -p "$(dirname "$ENV_FILE")"
   setup_netbird
   setup_token

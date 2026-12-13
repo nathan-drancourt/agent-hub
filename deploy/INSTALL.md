@@ -428,6 +428,8 @@ Résultat attendu : `Publié en HTTPS sur NetBird seulement`. Caddy écoute alor
 
 L'adresse doit correspondre à `PUBLIC_URL` (`https://<nom-netbird>`). Une réponse `Hôte non autorisé` signifie qu'elle diffère : corrigez `/etc/agent-hub/env` puis lancez `systemctl restart agent-hub`.
 
+Pour ouvrir aussi le Hub à un PC du réseau local sans NetBird, lancez `/opt/agent-hub/tools/bin/agent-hub-setup lan <adresse-du-PC>`. Seule cette adresse est ajoutée et `lan non` referme l'accès.
+
 Le Hub ne demande aucune authentification. Tout appareil que vos règles NetBird laissent joindre le conteneur peut donc lancer des agents.
 
 ## 12. Ajouter l'application au téléphone

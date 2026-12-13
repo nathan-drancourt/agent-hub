@@ -48,7 +48,20 @@ jobs:
           curl -fsS --retry 10 --retry-delay 1 --retry-connrefused --cacert /etc/caddy/agent-hub/public/agent-hub-ca.crt \
             --resolve hub.test:443:127.0.0.2 https://hub.test/api/agents | grep linkedin-post
           curl -fsS --resolve hub.test:80:127.0.0.2 http://hub.test/agent-hub-ca.crt | grep 'BEGIN CERTIFICATE'
-          if curl -fsS --resolve hub.test:80:127.0.0.2 http://hub.test/leaf.key; then exit 1; fi
+          if curl -s --resolve hub.test:80:127.0.0.2 http://hub.test/leaf.key | grep 'PRIVATE KEY'; then exit 1; fi
+          test "$(curl -s -o /dev/null -w '%{http_code}' --resolve hub.test:80:127.0.0.2 http://hub.test/)" = 302
+          # Accès local : seules les adresses de la liste passent.
+          pkill -x caddy
+          sleep 1
+          AGENTHUB_SETUP_LIB=1 bash -c 'source /usr/bin/agent-hub-setup; write_caddyfile hub.test 127.0.0.2 8787 "127.0.0.2/32 127.0.0.5"'
+          caddy start --config /etc/caddy/Caddyfile --adapter caddyfile
+          code() { curl -s -o /dev/null -w '%{http_code}' --interface "$1" --cacert /etc/caddy/agent-hub/public/agent-hub-ca.crt \
+            --resolve hub.test:443:127.0.0.1 --resolve hub.test:80:127.0.0.1 "$2"; }
+          sleep 1
+          test "$(code 127.0.0.2 https://hub.test/api/agents)" = 200
+          test "$(code 127.0.0.5 https://hub.test/api/agents)" = 200
+          test "$(code 127.0.0.6 https://hub.test/api/agents)" = 403
+          test "$(code 127.0.0.6 http://hub.test/agent-hub-ca.crt)" = 403
           if find / -name ca.key 2>/dev/null | grep .; then exit 1; fi
       - name: Journaux en cas d'échec
         if: failure()

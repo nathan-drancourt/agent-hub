@@ -38,6 +38,10 @@ Sans nom de domaine, le Hub utilise un certificat privé limité à son seul nom
 
 Avant de la lancer, prépare le dépôt privé `~/.claude` (étape 6 du [guide détaillé](deploy/INSTALL.md)).
 
+## Accès depuis un PC du réseau local
+
+Sans NetBird sur ce PC, lance dans le conteneur `agent-hub-setup lan <adresse-du-PC>` : la commande affiche ce qu'il reste à faire sous Windows. Le Hub n'a pas de mot de passe, donc seule cette adresse est ajoutée. `agent-hub-setup lan non` referme l'accès.
+
 ## Mise à jour
 
 Un conteneur installé avec une version précédente récupère les nouveautés avec `agent-hub-update` puis `agent-hub-setup`.
