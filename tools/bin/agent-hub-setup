@@ -151,7 +151,6 @@ write_caddyfile() {
 {
 	admin off
 	auto_https disable_redirects
-	persist_config off
 }
 
 http://$1 {
