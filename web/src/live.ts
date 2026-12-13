@@ -143,6 +143,14 @@ export function createHub(api: Pick<Api, 'agents' | 'runs' | 'run'>, openSocket:
         },
       );
     },
+    /**
+     * Range le lancement renvoyé par une action : le message du direct peut ne jamais arriver. Seulement s'il est
+     * strictement plus récent, pour qu'une réponse « en file » n'écrase pas un « en cours » de la même milliseconde.
+     */
+    applyResponse(run: Run): void {
+      const known = state.runs[run.id];
+      if (!known || known.updatedAt < run.updatedAt) dispatch({ type: 'run', run });
+    },
     /** Referme un journal en quittant son écran : plus de direct ni de rattrapage pour lui. */
     closeEvents(runId: string): void {
       closings.set(runId, closingsOf(runId) + 1);

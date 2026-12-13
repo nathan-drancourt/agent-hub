@@ -1,8 +1,9 @@
-import { useState, type CSSProperties, type MouseEvent } from 'react';
+import { type CSSProperties, type MouseEvent } from 'react';
 import type { AgentView } from '../../../src/hub/server.js';
 import type { Run } from '../../../src/runs/repo.js';
 import { api } from '../api.js';
 import { excerpt, todo } from '../derive.js';
+import { useRequest } from './useRequest.js';
 import { useSettling } from './useSettling.js';
 
 const KINDS = {
@@ -23,18 +24,9 @@ function ActionButton({
   label: string;
   tone: string;
   settling: boolean;
-  action: () => Promise<unknown>;
+  action: () => Promise<Run>;
 }) {
-  const [pending, setPending] = useState(false);
-  const [failure, setFailure] = useState<string | null>(null);
-  const run = () => {
-    setPending(true);
-    setFailure(null);
-    action().then(undefined, (err: unknown) => {
-      setFailure(err instanceof Error ? err.message : String(err));
-      setPending(false);
-    });
-  };
+  const { pending, failure, send } = useRequest();
   return (
     <>
       {failure !== null && (
@@ -48,7 +40,7 @@ function ActionButton({
         disabled={pending}
         // Et non `disabled` : la carte ne doit pas clignoter pendant ce court délai.
         aria-disabled={settling}
-        onClick={run}
+        onClick={() => send(action)}
       >
         {label}
       </button>

@@ -333,3 +333,18 @@ test('un rattrapage en cours ne rouvre pas un journal refermé', async () => {
   await flush();
   expect(ids(hub, 'r1')).toBeUndefined();
 });
+
+test('la réponse d’une action est rangée sans attendre le direct, seulement si elle est plus récente', async () => {
+  runs = [run('r1', { state: 'delivered', updatedAt: 10 })];
+  const hub = await started();
+  const state = () => hub.getState().runs.r1!.state;
+  hub.applyResponse(run('r1', { state: 'queued', updatedAt: 9 }));
+  expect(state()).toBe('delivered');
+  // Même milliseconde : la réponse « en file » ne doit pas écraser ce que le direct a déjà dit.
+  hub.applyResponse(run('r1', { state: 'queued', updatedAt: 10 }));
+  expect(state()).toBe('delivered');
+  hub.applyResponse(run('r1', { state: 'validated', updatedAt: 11 }));
+  expect(state()).toBe('validated');
+  hub.applyResponse(run('r2', { updatedAt: 1 }));
+  expect(hub.getState().runs.r2).toBeDefined();
+});

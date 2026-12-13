@@ -654,6 +654,26 @@ button:focus-visible {
   font-variant-numeric: tabular-nums;
 }
 
+.newer {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  margin-bottom: 8px;
+  border: 1px solid var(--blue);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--blue) 15%, transparent);
+  color: var(--blue);
+  font-size: 0.875rem;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.button.stop.armed {
+  background: var(--bad);
+  color: #0d1117;
+}
+
 .stage {
   display: flex;
   flex-direction: column;

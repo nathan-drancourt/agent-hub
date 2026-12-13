@@ -3,6 +3,7 @@ import { lancer, lire, viderLeBureau } from './outils.js';
 
 test.beforeEach(({ request }) => viderLeBureau(request));
 
+const piece = (page: Page) => page.getByRole('link', { name: /^Agent factice,/ });
 const etat = (page: Page) => page.getByTestId('etat');
 const fil = (page: Page) => page.getByRole('list', { name: 'Fil d’activité' });
 const bouton = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
@@ -195,4 +196,101 @@ test('un livrable de fichiers liste les fichiers à télécharger', async ({ pag
   await expect(lien).toHaveAttribute('href', `/api/runs/${run.id}/files/download?name=rapport.md`);
   const [telechargement] = await Promise.all([page.waitForEvent('download'), lien.click()]);
   expect(telechargement.suggestedFilename()).toBe('rapport.md');
+});
+
+/** Le direct reste connecté mais ne livre plus aucun message : seules les réponses HTTP arrivent. */
+const sansDirect = (page: Page) =>
+  page.routeWebSocket('**/ws', (socket) => {
+    socket.connectToServer().onMessage(() => {});
+  });
+
+test('un nouveau lancement ne remplace pas celui qu’on lit', async ({ page, request }) => {
+  const lu = await lancer(request, 'Premier SCENARIO=question');
+  await page.goto('/');
+  await piece(page).click();
+  const reponse = page.getByRole('textbox', { name: 'Ta réponse' });
+  await reponse.fill('Plutôt infra');
+  const nouveau = await lancer(request, 'Second SCENARIO=lent');
+  const lien = page.getByRole('link', { name: 'Nouveau lancement' });
+  await expect(lien).toHaveAttribute('href', `#/run/${nouveau.id}`);
+  await expect(reponse).toHaveValue('Plutôt infra');
+  await expect(page.getByTestId('demande')).toContainText('Premier');
+  await expect(etat(page)).toHaveText('Question');
+  await ciblesAssezGrandes(page);
+  // L'ancienne barre agit toujours sur le lancement lu.
+  await bouton(page, 'Arrêter').click();
+  await expect(etat(page)).toHaveText('Annulé');
+  expect((await lire(request, lu.id)).state).toBe('cancelled');
+  expect((await lire(request, nouveau.id)).state).not.toBe('cancelled');
+  await lien.click();
+  await expect(page).toHaveURL(`/#/run/${nouveau.id}`);
+  await expect(page.getByTestId('demande')).toContainText('Second');
+  await page.getByRole('link', { name: 'Accueil' }).click();
+  await expect(piece(page)).toBeVisible();
+});
+
+test('sans message du direct, la réponse de l’action met l’écran à jour', async ({ page, request }) => {
+  const run = await lancer(request, 'SCENARIO=livrable');
+  await expect.poll(async () => (await lire(request, run.id)).state).toBe('delivered');
+  await sansDirect(page);
+  await page.goto(`/#/run/${run.id}`);
+  await bouton(page, 'Valider').click();
+  await expect(etat(page)).toHaveText('Validé');
+  await expect(bouton(page, 'Copier')).toBeEnabled();
+});
+
+test('sans message du direct, une carte validée quitte À traiter', async ({ page, request }) => {
+  const run = await lancer(request, 'SCENARIO=livrable');
+  await expect.poll(async () => (await lire(request, run.id)).state).toBe('delivered');
+  await sansDirect(page);
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Valider' }).click();
+  await expect(page.getByRole('region', { name: /À traiter/ })).toHaveCount(0);
+});
+
+test('Copier reste disponible pendant la requête d’une autre action', async ({ page, request }) => {
+  const run = await lancer(request, 'SCENARIO=livrable');
+  // La requête ne répond jamais.
+  await page.route('**/api/runs/*/validate', () => {});
+  await page.goto(`/#/run/${run.id}`);
+  await bouton(page, 'Valider').click();
+  await expect(bouton(page, 'Valider')).toBeDisabled();
+  await expect(bouton(page, 'Retoucher')).toBeDisabled();
+  await expect(bouton(page, 'Copier')).toBeEnabled();
+});
+
+test('le brouillon d’une retouche et d’une réponse survit à la fermeture de la saisie', async ({ page, request }) => {
+  const run = await lancer(request, 'SCENARIO=livrable');
+  await page.goto(`/#/run/${run.id}`);
+  const retouche = page.getByRole('textbox', { name: 'Que faut-il changer ?' });
+  await bouton(page, 'Retoucher').click();
+  await retouche.fill('Plus court');
+  await bouton(page, 'Retoucher').click();
+  await expect(retouche).toHaveCount(0);
+  await bouton(page, 'Retoucher').click();
+  await expect(retouche).toHaveValue('Plus court');
+  const question = await lancer(request, 'SCENARIO=question');
+  await page.goto(`/#/run/${question.id}`);
+  await page.getByRole('textbox', { name: 'Ta réponse' }).fill('Infra');
+  await page.getByRole('link', { name: 'Accueil' }).click();
+  await page.getByRole('region', { name: /À traiter/ }).getByRole('link', { name: 'Répondre' }).click();
+  await expect(page.getByRole('textbox', { name: 'Ta réponse' })).toHaveValue('Infra');
+});
+
+test('Rejeter demande un second appui, qu’un double appui ne donne pas', async ({ page, request }) => {
+  const run = await lancer(request, 'SCENARIO=livrable');
+  await page.goto(`/#/run/${run.id}`);
+  await expect(bouton(page, 'Rejeter')).toBeEnabled();
+  const box = (await bouton(page, 'Rejeter').boundingBox())!;
+  const appui = () => page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+  await appui();
+  await appui();
+  await page.waitForTimeout(800);
+  expect((await lire(request, run.id)).state).toBe('delivered');
+  await expect(bouton(page, 'Confirmer le rejet')).toBeEnabled();
+  // Sans second appui, la demande de confirmation retombe.
+  await expect(bouton(page, 'Rejeter')).toBeVisible({ timeout: 8_000 });
+  await bouton(page, 'Rejeter').click();
+  await bouton(page, 'Confirmer le rejet').click();
+  await expect(etat(page)).toHaveText('Rejeté');
 });

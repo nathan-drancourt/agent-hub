@@ -20,6 +20,9 @@ const HISTORY_MAX = 20;
 /** Durée pendant laquelle le bouton Copier confirme la copie. */
 const COPIED_MS = 2_000;
 
+/** Durée pendant laquelle « Rejeter » attend sa confirmation. */
+const CONFIRM_MS = 5_000;
+
 /** Copie impossible (page servie en HTTP) : le texte est sélectionné, à copier à la main. */
 function useCopy(text: string, node: RefObject<HTMLElement | null>) {
   const [copy, setCopy] = useState<'idle' | 'copied' | 'selected'>('idle');
@@ -58,17 +61,29 @@ function Actions({
   retouching: boolean;
   onRetouch: () => void;
 }) {
-  const settling = useSettling(`${run.id}:${run.state}`);
+  const [confirming, setConfirming] = useState(false);
+  // La demande de confirmation change aussi les boutons : le second appui d'un double appui ne confirme rien.
+  const settling = useSettling(`${run.id}:${run.state}:${confirming}`);
+  useEffect(() => {
+    if (!confirming) return;
+    const timer = setTimeout(() => setConfirming(false), CONFIRM_MS);
+    return () => clearTimeout(timer);
+  }, [confirming]);
   const request = useRequest();
   const { copy, run: copyText } = useCopy(run.outcomeText ?? '', textRef);
   const { state } = run;
 
-  const button = (label: string, tone: string, onClick: () => void, expanded?: boolean) => (
+  const button = (
+    key: string,
+    tone: string,
+    onClick: () => void,
+    { label = key, expanded, disabled = request.pending }: { label?: string; expanded?: boolean; disabled?: boolean } = {},
+  ) => (
     <button
-      key={label === 'Copié' ? 'Copier' : label}
+      key={key}
       type="button"
       className={`button ${tone}`}
-      disabled={request.pending}
+      disabled={disabled}
       // Et non `disabled` : les boutons ne doivent pas clignoter pendant ce court délai.
       aria-disabled={settling || undefined}
       aria-expanded={expanded}
@@ -77,7 +92,7 @@ function Actions({
       {label}
     </button>
   );
-  const send = (action: (id: string) => Promise<unknown>) => () => request.send(() => action(run.id));
+  const send = (action: (id: string) => Promise<Run>) => () => request.send(() => action(run.id));
   const stop = () => button('Arrêter', 'stop', send(api.cancel));
 
   const buttons = [];
@@ -85,11 +100,17 @@ function Actions({
   if (state === 'error') buttons.push(stop(), button('Relancer', 'primary', send(api.retry)));
   if (state === 'quota_paused') buttons.push(stop(), button('Relancer maintenant', 'primary', send(api.retry)));
   if (WITH_DELIVERABLE.has(state) && run.outcomeText !== null) {
-    buttons.push(button(copy === 'copied' ? 'Copié' : 'Copier', 'primary', copyText));
+    // Copier ne demande rien au Hub : jamais grisé.
+    buttons.push(button('Copier', 'primary', copyText, { label: copy === 'copied' ? 'Copié' : 'Copier', disabled: false }));
   }
   if (state === 'delivered') {
-    buttons.push(button('Retoucher', '', onRetouch, retouching));
-    buttons.push(button('Rejeter', 'stop', send(api.reject)));
+    buttons.push(button('Retoucher', '', onRetouch, { expanded: retouching }));
+    // Définitif et voisin de « Valider » : il faut le demander deux fois.
+    buttons.push(
+      confirming
+        ? button('Rejeter', 'stop armed', send(api.reject), { label: 'Confirmer le rejet' })
+        : button('Rejeter', 'stop', () => setConfirming(true)),
+    );
     // La validation d'un déploiement n'existe pas encore côté Hub.
     if (agent?.livrable !== 'deploiement') buttons.push(button('Valider', 'go', send(api.validate)));
   }
@@ -227,6 +248,7 @@ function RunView({ run, agent, events }: { run: Run; agent: AgentView | undefine
           <p className="panel-text">{run.outcomeText}</p>
           <ReplyBox
             key={turnKey(run)}
+            draftKey={turnKey(run)}
             label="Ta réponse"
             submit="Répondre"
             send={(text) => api.answer(run.id, text)}
@@ -249,6 +271,7 @@ function RunView({ run, agent, events }: { run: Run; agent: AgentView | undefine
       )}
       {retouch && (
         <ReplyBox
+          draftKey={turnKey(run)}
           label="Que faut-il changer ?"
           submit="Envoyer la retouche"
           autoFocus
@@ -280,7 +303,13 @@ export function Detail({
   closeEvents: (runId: string) => void;
 }) {
   const runs = Object.values(state.runs);
-  const run = route.page === 'run' ? state.runs[route.id] : agentRuns(route.id, runs)[0];
+  // Sur un agent, le lancement lu reste le même : un plus récent s'annonce par un lien et ne le remplace pas. Il est
+  // retenu dès que le Hub a tout dit, pas avant : le premier message du direct n'est pas forcément le plus récent.
+  const latest = route.page === 'agent' && state.loaded ? agentRuns(route.id, runs)[0] : undefined;
+  const [pinned, setPinned] = useState<string>();
+  if (pinned === undefined && latest) setPinned(latest.id);
+  const run = route.page === 'run' ? state.runs[route.id] : pinned === undefined ? latest : state.runs[pinned];
+  const newer = run && latest && latest.createdAt > run.createdAt ? latest : undefined;
   const agentId = route.page === 'agent' ? route.id : run?.agentId;
   const agent = state.agents.find((a) => a.id === agentId);
   // Un lien vers un lancement demande son journal avant même de le connaître : la réponse apporte les deux.
@@ -315,6 +344,11 @@ export function Detail({
           </span>
         )}
       </Header>
+      {newer && (
+        <a className="newer" href={`#/run/${encodeURIComponent(newer.id)}`}>
+          Nouveau lancement
+        </a>
+      )}
       <Stage agent={agent} run={run} />
       {run ? (
         <RunView key={run.id} run={run} agent={agent} events={events} />
