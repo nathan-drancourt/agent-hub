@@ -1,0 +1,34 @@
+name: essai
+
+# L'essai du navigateur, rejoué dans un Debian 12 neuf sans toucher à LinkedIn.
+on:
+  push:
+    paths: ['essai/**', '.github/workflows/essai.yml']
+  workflow_dispatch:
+
+jobs:
+  debian-12:
+    runs-on: ubuntu-latest
+    container: debian:12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Syntaxe des scripts
+        run: |
+          apt-get update -qq && apt-get install -y -qq shellcheck curl procps >/dev/null
+          shellcheck -S warning essai/*.sh
+      - name: Installation
+        run: |
+          printf '#!/bin/sh\nexit 0\n' > /usr/local/bin/systemctl
+          chmod +x /usr/local/bin/systemctl
+          bash essai/installer.sh
+      - name: L'écran à distance répond et la lecture fonctionne
+        run: |
+          # Docker interdit le bac à sable de Chromium, pas le conteneur Proxmox.
+          su -s /bin/bash navigateur -c 'HOME=/home/navigateur OPTIONS_CHROMIUM="--no-sandbox --headless=new" /opt/essai/demarrer.sh >/tmp/essai.log 2>&1 &'
+          curl -fsSk --retry 20 --retry-delay 1 --retry-connrefused https://127.0.0.1:6080/vnc.html >/dev/null
+          curl -fsS --retry 20 --retry-delay 1 --retry-connrefused http://127.0.0.1:9222/json/version
+          CIBLE='data:text/html,<h1>Essai</h1><main><section><h2>Infos</h2></section></main>' lire-profil | grep 'profil lu'
+          if curl -s http://127.0.0.1:6080/vnc.html; then echo 'noVNC répond sans chiffrement' >&2; exit 1; fi
+      - name: Journal en cas d'échec
+        if: failure()
+        run: cat /tmp/essai.log || true
