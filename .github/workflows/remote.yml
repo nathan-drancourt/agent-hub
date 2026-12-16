@@ -1,0 +1,40 @@
+name: remote
+
+# L'installation de l'agent CV rejouée dans un Debian 12 neuf, sans compte Claude.
+on:
+  push:
+    paths: ['remote/**', '.github/workflows/remote.yml']
+  workflow_dispatch:
+
+jobs:
+  debian-12:
+    runs-on: ubuntu-latest
+    container: debian:12
+    steps:
+      - uses: actions/checkout@v4
+      - name: Syntaxe
+        run: |
+          apt-get update -qq && apt-get install -y -qq shellcheck curl procps >/dev/null
+          shellcheck -S warning remote/*.sh
+      - name: Installation
+        run: |
+          printf '#!/bin/sh\nexit 0\n' > /usr/local/bin/systemctl
+          chmod +x /usr/local/bin/systemctl
+          mkdir -p /etc/systemd/system /tmp/skills/cv-audit
+          echo essai > /tmp/skills/cv-audit/SKILL.md
+          SOURCE_SKILLS=/tmp/skills SANS_COMPTE=1 bash remote/agent-cv.sh
+      - name: Un PDF est produit puis téléchargeable par son lien secret
+        run: |
+          # Docker interdit le bac à sable de Chromium, pas le conteneur Proxmox.
+          su - agents -c 'echo "<h1>CV d essai</h1>" > /srv/agents/cv/fichiers/essai.html
+            cd /srv/agents/cv && OPTIONS_CHROMIUM=--no-sandbox cv-pdf fichiers/essai.html'
+          su - agents -c '(python3 -m http.server 8788 --directory /srv/agents/partage >/dev/null 2>&1 &)'
+          secret=$(cat /srv/agents/.secret)
+          curl -fsS --retry 10 --retry-delay 1 --retry-connrefused "http://127.0.0.1:8788/$secret/essai.pdf" | head -c 5 | grep -a '%PDF'
+      - name: L'adresse secrète n'est pas listée
+        run: |
+          if curl -s http://127.0.0.1:8788/ | grep "$(cat /srv/agents/.secret)"; then exit 1; fi
+      - name: Le dossier de l'agent est fermé aux autres utilisateurs
+        run: |
+          adduser --disabled-password --gecos "" autre >/dev/null
+          if su - autre -c 'ls /home/agents/.claude' 2>/dev/null; then exit 1; fi
