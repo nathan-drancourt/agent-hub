@@ -1,0 +1,73 @@
+name: remote-agents
+
+# Installe les agents Portfolio et LinkedIn dans un Debian 12 neuf et vérifie qu'ils peuvent modifier, sans aucun vrai compte.
+on:
+  push:
+    paths: ['remote/**', '.github/workflows/remote-agents.yml']
+  workflow_dispatch:
+
+jobs:
+  portfolio:
+    runs-on: ubuntu-latest
+    container: node:22-bookworm
+    steps:
+      - uses: actions/checkout@v4
+      - name: Faux site et faux Cloudflare
+        run: |
+          printf '#!/bin/sh\nexit 0\n' > /usr/local/bin/systemctl
+          chmod +x /usr/local/bin/systemctl
+          mkdir -p /etc/systemd/system /srv/agents /tmp/skills/portfolio-audit
+          echo essai > /tmp/skills/portfolio-audit/SKILL.md
+          adduser --disabled-password --gecos "" agents
+          chown agents:agents /srv/agents
+          su - agents -c '
+            set -e
+            git init -q --bare -b main /tmp/portfolio.git
+            git init -q -b main /tmp/depart && cd /tmp/depart
+            echo "{\"name\":\"faux\",\"version\":\"1.0.0\",\"scripts\":{\"build\":\"mkdir -p out && cp page.txt out/\"}}" > package.json
+            npm install --package-lock-only
+            echo "ancien titre" > page.txt
+            printf "out\nnode_modules\n" > .gitignore
+            git add -A && git -c user.name=essai -c user.email=essai@example.invalid commit -qm depart
+            git push -q /tmp/portfolio.git main'
+      - name: Installation
+        run: DEPOT=/tmp/portfolio.git SOURCE_SKILLS=/tmp/skills SANS_COMPTE=1 bash remote/agent-portfolio.sh
+      - name: L'aperçu ne touche pas au site, la mise en ligne le modifie
+        run: |
+          printf '#!/bin/sh\necho "$*" >> /tmp/wrangler.log\n' > /usr/local/bin/npx
+          chmod +x /usr/local/bin/npx
+          su - agents -c '
+            set -e
+            touch /srv/agents/.cloudflare-portfolio
+            echo "nouveau titre" > /srv/agents/portfolio/site/page.txt
+            portfolio-apercu
+            grep -q -- "--branch apercu" /tmp/wrangler.log
+            ! grep -q -- "--branch main" /tmp/wrangler.log
+            test "$(git -C /tmp/portfolio.git show main:page.txt)" = "ancien titre"
+            portfolio-publier "Nouveau titre"
+            grep -q -- "--branch main" /tmp/wrangler.log
+            test "$(git -C /tmp/portfolio.git show main:page.txt)" = "nouveau titre"'
+  linkedin:
+    runs-on: ubuntu-latest
+    container: node:22-bookworm
+    steps:
+      - uses: actions/checkout@v4
+      - name: Installation
+        run: |
+          printf '#!/bin/sh\nexit 0\n' > /usr/local/bin/systemctl
+          chmod +x /usr/local/bin/systemctl
+          mkdir -p /etc/systemd/system /srv/agents /tmp/source/skills/lk-profil
+          echo essai > /tmp/source/skills/lk-profil/SKILL.md
+          adduser --disabled-password --gecos "" agents
+          chown agents:agents /srv/agents
+          SOURCE=/tmp/source SANS_COMPTE=1 bash remote/agent-linkedin.sh
+      - name: Les outils de l'agent saisissent et cliquent dans le navigateur
+        run: |
+          cp remote/tests/linkedin-modifie.cjs /tmp/
+          # Docker interdit le bac à sable de Chromium, pas le conteneur Proxmox.
+          su - agents -c 'OPTIONS_CHROMIUM="--no-sandbox --headless=new" agent-linkedin-navigateur >/tmp/navigateur.log 2>&1 &
+            for i in $(seq 1 30); do curl -fs http://127.0.0.1:9222/json/version >/dev/null && break; sleep 1; done
+            node /tmp/linkedin-modifie.cjs /opt/agent-linkedin/lib/node_modules/@playwright/mcp/cli.js 9222'
+      - name: Journal en cas d'échec
+        if: failure()
+        run: cat /tmp/navigateur.log || true
