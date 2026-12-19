@@ -1,5 +1,7 @@
 # Agent Hub : tes agents Claude depuis le téléphone
 
+![Aperçu du projet agent-hub](docs/banner.png)
+
 Une commande sur l'hôte Proxmox crée un conteneur Debian non privilégié qui exécute tes agents Claude. Tu les lances et les suis depuis une application sur ton téléphone, accessible par NetBird seulement.
 
 ## Installation
