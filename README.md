@@ -74,6 +74,16 @@ Le script liste les discussions de l'application Claude, envoie celles que tu ch
 - Les fichiers cachés et les dépendances ne sont pas envoyés.
 - Le Hub n'a pas de mot de passe : qui atteint le Hub peut lire ces discussions.
 
+## Autre script : HestiaCP
+
+Indépendant d'Agent Hub : crée un conteneur Debian non privilégié et y installe le panneau d'hébergement [HestiaCP](https://hestiacp.com) avec son installateur officiel. Sur l'hôte Proxmox VE, depuis la copie du projet :
+
+```bash
+bash ct/hestiacp.sh
+```
+
+Le menu demande le nom complet du panneau (deux points au minimum, ex. `panel.mondomaine.fr`), l'e-mail et le compte administrateur. Les réglages par défaut sont Debian 12, 2 vCPU, 4 Gio, 40 Go et DHCP, sans antivirus ni antispam. Les réglages avancés permettent une IP fixe (conseillée pour un hébergement). Les mots de passe sont affichés à la fin et le panneau répond sur le port 8083.
+
 ## Contenu
 
 | Chemin | Rôle |
